@@ -44,10 +44,13 @@ GENERATOR_DERIVED_SUFFIXES = (
     "_stop",
     "_running",
     "_phase",
+    "_run_signal",
     "_voltage",
     "_frequency",
     "_battery_voltage",
 )
+# Entity-id suffixes derived from a shore entity_id (built-in sensors).
+SHORE_DERIVED_SUFFIXES = ("_voltage", "_frequency")
 
 
 class ConfigValidationError(ValueError):
@@ -286,7 +289,7 @@ def _validate_generator_section(
         )
         return None
 
-    allowed_keys = {"name", "entity_id"}
+    allowed_keys = {"name", "entity_id", "control"}
     for key in generator.keys():
         if key not in allowed_keys:
             errors.append(
@@ -308,6 +311,17 @@ def _validate_generator_section(
         )
         name = "Generator"
     name = name.strip()
+
+    control = generator.get("control", True)
+    if not isinstance(control, bool):
+        errors.append(
+            make_error(
+                "invalid_generator_control",
+                "generator.control must be true or false",
+                generator_path + ["control"],
+            )
+        )
+        control = True
 
     entity_id = generator.get("entity_id", "")
     if not isinstance(entity_id, str) or not entity_id.strip():
@@ -363,6 +377,115 @@ def _validate_generator_section(
             "kind": "generator",
             "role": None,
             "paths": [generator_path + ["entity_id"]],
+        }
+
+    normalized = {"name": name, "entity_id": entity_id}
+    if not control:
+        # Reporting only: no switch or buttons, every command refused.
+        normalized["control"] = False
+    return normalized
+
+
+def _validate_shore_section(
+    shore: Any,
+    device_type: str,
+    shore_path: List[Any],
+    seen_entity_ids: Dict[str, Dict[str, Any]],
+    errors: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Validate the optional ``shore`` section of a SourceSelector device."""
+    if device_type != GENERATOR_DEVICE_TYPE:
+        errors.append(
+            make_error(
+                "shore_not_supported",
+                f"shore is only supported on {GENERATOR_DEVICE_TYPE} devices",
+                shore_path,
+            )
+        )
+        return None
+    if not isinstance(shore, dict):
+        errors.append(
+            make_error(
+                "invalid_shore",
+                "shore must be an object with name and entity_id",
+                shore_path,
+            )
+        )
+        return None
+
+    for key in shore.keys():
+        if key not in {"name", "entity_id"}:
+            errors.append(
+                make_error(
+                    "unknown_shore_key",
+                    f"Unsupported shore key '{key}'",
+                    shore_path + [key],
+                )
+            )
+
+    name = shore.get("name", "Shore power")
+    if not isinstance(name, str) or not name.strip():
+        errors.append(
+            make_error(
+                "invalid_shore_name",
+                "shore.name must be a non-empty string",
+                shore_path + ["name"],
+            )
+        )
+        name = "Shore power"
+    name = name.strip()
+
+    entity_id = shore.get("entity_id", "")
+    if not isinstance(entity_id, str) or not entity_id.strip():
+        errors.append(
+            make_error(
+                "missing_entity_id",
+                "shore requires an entity_id",
+                shore_path + ["entity_id"],
+            )
+        )
+        return None
+    entity_id = entity_id.strip()
+    if "." in entity_id:
+        errors.append(
+            make_error(
+                "entity_id_with_domain",
+                "entity_id must not include a Home Assistant domain prefix",
+                shore_path + ["entity_id"],
+            )
+        )
+        return None
+    if not ENTITY_ID_RE.match(entity_id):
+        errors.append(
+            make_error(
+                "invalid_entity_id",
+                "entity_id must contain only lowercase letters, numbers, and underscores",
+                shore_path + ["entity_id"],
+            )
+        )
+        return None
+
+    derived_ids = [f"{entity_id}{suffix}" for suffix in SHORE_DERIVED_SUFFIXES]
+    conflict = False
+    for derived_id in derived_ids:
+        if derived_id in seen_entity_ids:
+            existing = seen_entity_ids[derived_id]
+            errors.append(
+                make_error(
+                    "duplicate_entity_id",
+                    f"entity_id '{derived_id}' is already used",
+                    shore_path + ["entity_id"],
+                    details={"conflicts_with": existing.get("paths", [])},
+                )
+            )
+            conflict = True
+    if conflict:
+        return None
+    for derived_id in derived_ids:
+        seen_entity_ids[derived_id] = {
+            "kind": "shore",
+            "role": None,
+            "paths": [shore_path + ["entity_id"]],
         }
 
     return {"name": name, "entity_id": entity_id}
@@ -428,6 +551,7 @@ def validate_editor_config(
             "sensors",
             "buttons",
             "generator",
+            "shore",
         }
         for key in device.keys():
             if key not in allowed_device_keys:
@@ -1010,6 +1134,18 @@ def validate_editor_config(
                 )
                 if normalized_generator is not None:
                     normalized_device["generator"] = normalized_generator
+
+            shore = device.get("shore")
+            if shore is not None:
+                normalized_shore = _validate_shore_section(
+                    shore,
+                    device_type,
+                    device_path + ["shore"],
+                    seen_entity_ids,
+                    errors,
+                )
+                if normalized_shore is not None:
+                    normalized_device["shore"] = normalized_shore
         elif device_type == AIR_SWITCH_DEVICE_TYPE:
             buttons = device.get("buttons", {})
             if buttons is None:
@@ -1343,9 +1479,24 @@ def runtime_to_editor_config(runtime_config: Dict[str, Any]) -> Dict[str, Any]:
                     {
                         "name": generator.get("name", "Generator"),
                         "entity_id": generator.get("entity_id", ""),
+                        **(
+                            {"control": False}
+                            if generator.get("control") is False
+                            else {}
+                        ),
                     }
                     if isinstance(generator, dict)
                     else generator
+                )
+            shore = device.get("shore")
+            if shore is not None:
+                editor_device["shore"] = (
+                    {
+                        "name": shore.get("name", "Shore power"),
+                        "entity_id": shore.get("entity_id", ""),
+                    }
+                    if isinstance(shore, dict)
+                    else shore
                 )
             editor_devices.append(editor_device)
             continue
@@ -1584,6 +1735,14 @@ def editor_to_runtime_config(editor_config: Dict[str, Any]) -> Dict[str, Any]:
                 runtime_device["generator"] = {
                     "name": generator.get("name", "Generator"),
                     "entity_id": generator["entity_id"],
+                }
+                if generator.get("control") is False:
+                    runtime_device["generator"]["control"] = False
+            shore = device.get("shore")
+            if isinstance(shore, dict) and shore.get("entity_id"):
+                runtime_device["shore"] = {
+                    "name": shore.get("name", "Shore power"),
+                    "entity_id": shore["entity_id"],
                 }
         elif device["type"] == AIR_SWITCH_DEVICE_TYPE:
             runtime_device["identity"] = device["identity"]

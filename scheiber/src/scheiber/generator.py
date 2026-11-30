@@ -14,9 +14,12 @@ The node reports back on several frames (see plan/generator-control.md):
 - ``0x02160Bxx``: relay output state, same 8-byte layout as the Bloc9 S1/S2
   status frame (bytes 0-3 output 1 = start relay, bytes 4-7 output 2 = stop
   relay).
-- ``0x02140Bxx``: engine state byte. Bit 0 is set while the generator runs.
-- ``0x02440Bxx``: control phase byte (``02``/``03`` starting, ``01`` running,
-  ``05``/``04`` stopping, ``00`` stopped).
+- ``0x02140Bxx``: engine state byte. Bit 0 is set while the generator
+  delivers AC; bit 4 is the generator panel's run signal (a 1.8 s blip at the
+  beginning of a start, then on from about 115 V until the stop).
+- ``0x02440Bxx``: control phase byte, a bit field: bit 0 mirrors the run
+  signal, bit 1 follows the start relay, bit 2 the stop relay (``02``/``03``
+  starting, ``01`` running, ``05``/``04`` stopping, ``00`` stopped).
 - ``0x02040Bxx``: AC measurement ``[genV u16][genHz u16][srcV u16][srcHz u16]``
   big-endian, generator values are 0 while stopped.
 - ``0x02060Bxx``: generator starter battery voltage, u16 big-endian, 0.1 V.
@@ -25,7 +28,13 @@ Safety: commands only leave through ``ScheiberCanBus.send_message`` so
 ``read_only`` mode blocks them, and :meth:`GeneratorControl.start` /
 :meth:`GeneratorControl.stop` refuse to send while the state is unknown,
 while a relay pulse is still active, or when the generator is already in the
-requested state.
+requested state. A generator section configured with ``control: false`` is
+reporting only: every command is refused.
+
+A start or stop made at the generator's own panel puts no command frame and
+no relay pulse on the bus; only the status bits and the AC measurement
+react. State is therefore always derived from what the node reports, never
+from the commands seen.
 """
 
 from __future__ import annotations
@@ -45,13 +54,18 @@ from .protocol import (
     SOURCE_SELECTOR_AC_PREFIX,
     SOURCE_SELECTOR_COMMAND_PREFIX,
     SOURCE_SELECTOR_DC_PREFIX,
+    SOURCE_SELECTOR_ENGINE_AC_PRESENT_BIT,
+    SOURCE_SELECTOR_ENGINE_RUN_SIGNAL_BIT,
     SOURCE_SELECTOR_ENGINE_STATE_PREFIX,
     SOURCE_SELECTOR_OUTPUT_STATE_PREFIX,
     SOURCE_SELECTOR_PHASE_PREFIX,
+    SOURCE_SELECTOR_PHASE_RUN_SIGNAL_BIT,
+    SOURCE_SELECTOR_PHASE_START_OUTPUT_BIT,
+    SOURCE_SELECTOR_PHASE_STOP_OUTPUT_BIT,
     build_address_byte,
 )
 
-ENGINE_RUNNING_BIT = 0x01
+ENGINE_RUNNING_BIT = SOURCE_SELECTOR_ENGINE_AC_PRESENT_BIT
 
 PHASE_NAMES: Dict[int, str] = {
     0x00: "stopped",
@@ -98,7 +112,9 @@ class GeneratorControl:
         segment_id: int = 0,
         logger: Optional[logging.Logger] = None,
         time_func: Callable[[], float] = time.time,
+        control_enabled: bool = True,
     ):
+        self.control_enabled = control_enabled
         self.device_id = device_id
         self.segment_id = segment_id
         self.name = name
@@ -186,11 +202,14 @@ class GeneratorControl:
             if data:
                 self._phase = data[0]
                 self.logger.info(f"Generator phase 0x{data[0]:02X} ({self.phase_name})")
-                # The phase byte is sent together with the relay release, so it
-                # doubles as a fallback when the output-state frame is missed.
-                if data[0] in (0x01, 0x00):
-                    self._start_pulse_since = None
-                    self._stop_pulse_since = None
+                # Bits 1 and 2 follow the two relays, so the phase byte doubles
+                # as a fallback when an output-state frame is missed.
+                self._track_pulse(
+                    "start", bool(data[0] & SOURCE_SELECTOR_PHASE_START_OUTPUT_BIT)
+                )
+                self._track_pulse(
+                    "stop", bool(data[0] & SOURCE_SELECTOR_PHASE_STOP_OUTPUT_BIT)
+                )
         elif arbitration_id == self.ac_measurement_id:
             self._process_ac_measurement(data)
         elif arbitration_id == self.dc_measurement_id:
@@ -213,23 +232,21 @@ class GeneratorControl:
                 f"Short output-state frame from generator node: {bytes(msg.data).hex()}"
             )
             return
-        now = self._now()
-        if start_relay["energised"]:
-            if self._start_pulse_since is None:
-                self.logger.info("Generator start relay closed")
-                self._start_pulse_since = now
+        self._track_pulse("start", bool(start_relay["energised"]))
+        self._track_pulse("stop", bool(stop_relay["energised"]))
+
+    def _track_pulse(self, relay: str, energised: bool) -> None:
+        """Record when a relay closed, and forget it once it released."""
+        attribute = f"_{relay}_pulse_since"
+        since = getattr(self, attribute)
+        if energised:
+            if since is None:
+                self.logger.info(f"Generator {relay} relay closed")
+                setattr(self, attribute, self._now())
         else:
-            if self._start_pulse_since is not None:
-                self.logger.info("Generator start relay released")
-            self._start_pulse_since = None
-        if stop_relay["energised"]:
-            if self._stop_pulse_since is None:
-                self.logger.info("Generator stop relay closed")
-                self._stop_pulse_since = now
-        else:
-            if self._stop_pulse_since is not None:
-                self.logger.info("Generator stop relay released")
-            self._stop_pulse_since = None
+            if since is not None:
+                self.logger.info(f"Generator {relay} relay released")
+            setattr(self, attribute, None)
 
     def _process_ac_measurement(self, data: bytes) -> None:
         if len(data) < 4:
@@ -286,6 +303,21 @@ class GeneratorControl:
         return float(frequency) >= RUNNING_FREQUENCY_HZ
 
     @property
+    def run_signal(self) -> Optional[bool]:
+        """
+        The generator panel's run signal, or None while unknown.
+
+        Bit 4 of the engine-state byte, mirrored in bit 0 of the phase byte.
+        It blips for about 1.8 s when a start begins and then stays on from
+        about 115 V until the stop. Diagnostic only: ``running`` is the state.
+        """
+        if self._engine_state is not None:
+            return bool(self._engine_state & SOURCE_SELECTOR_ENGINE_RUN_SIGNAL_BIT)
+        if self._phase is not None:
+            return bool(self._phase & SOURCE_SELECTOR_PHASE_RUN_SIGNAL_BIT)
+        return None
+
+    @property
     def phase(self) -> Optional[int]:
         """Raw control phase byte from the node, or None if not seen yet."""
         return self._phase
@@ -309,6 +341,7 @@ class GeneratorControl:
         """Snapshot of the derived state for observers and entities."""
         return {
             "running": self.running,
+            "run_signal": self.run_signal,
             "phase": self.phase_name,
             "start_pulse_active": self.start_pulse_active,
             "stop_pulse_active": self.stop_pulse_active,
@@ -339,6 +372,11 @@ class GeneratorControl:
 
     def _check_interlock(self, want_running: bool) -> None:
         action = "start" if want_running else "stop"
+        if not self.control_enabled:
+            raise GeneratorInterlockError(
+                f"Refusing to {action} generator: control is disabled in the "
+                f"configuration (control: false)"
+            )
         if self.start_pulse_active:
             raise GeneratorInterlockError(
                 f"Refusing to {action} generator: start relay pulse still active"

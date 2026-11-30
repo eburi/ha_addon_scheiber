@@ -11,6 +11,7 @@ from can_mqtt_bridge.generator import (
     MQTTGeneratorButton,
     MQTTGeneratorPhase,
     MQTTGeneratorRunning,
+    MQTTGeneratorRunSignal,
     MQTTGeneratorSwitch,
     create_generator_entities,
 )
@@ -30,12 +31,13 @@ PHASE_STARTING = can.Message(
 )
 
 
-def make_control(send=None):
+def make_control(send=None, **kwargs):
     return GeneratorControl(
         device_id=1,
         name="Generator",
         entity_id="generator",
         send_message_func=send or Mock(),
+        **kwargs,
     )
 
 
@@ -56,7 +58,7 @@ def mqtt_client():
 
 
 class TestEntitySet:
-    def test_create_generator_entities_builds_five(self, mqtt_client):
+    def test_create_generator_entities_builds_six(self, mqtt_client):
         entities = create_generator_entities(
             generator=make_control(),
             device_type="source_selector",
@@ -70,6 +72,7 @@ class TestEntitySet:
             MQTTGeneratorButton,
             MQTTGeneratorRunning,
             MQTTGeneratorPhase,
+            MQTTGeneratorRunSignal,
         ]
         assert [e.entity_id for e in entities] == [
             "generator",
@@ -77,6 +80,7 @@ class TestEntitySet:
             "generator_stop",
             "generator_running",
             "generator_phase",
+            "generator_run_signal",
         ]
         assert [e.unique_id for e in entities] == [
             "scheiber_source_selector_1_generator",
@@ -84,6 +88,7 @@ class TestEntitySet:
             "scheiber_source_selector_1_generator_stop",
             "scheiber_source_selector_1_generator_running",
             "scheiber_source_selector_1_generator_phase",
+            "scheiber_source_selector_1_generator_run_signal",
         ]
         # Topic prefix is configurable, never hardcoded.
         assert entities[0].command_topic == (
@@ -93,6 +98,20 @@ class TestEntitySet:
         assert (
             entities[3].config_topic == "custom/binary_sensor/generator_running/config"
         )
+
+    def test_reporting_only_generator_has_no_command_entities(self, mqtt_client):
+        entities = create_generator_entities(
+            generator=make_control(control_enabled=False),
+            device_type="source_selector",
+            device_id=1,
+            mqtt_client=mqtt_client,
+        )
+        assert [type(e) for e in entities] == [
+            MQTTGeneratorRunning,
+            MQTTGeneratorPhase,
+            MQTTGeneratorRunSignal,
+        ]
+        assert all(e.command_topic is None for e in entities)
 
 
 class TestSwitch:
@@ -269,3 +288,32 @@ class TestRunningAndPhase:
         assert config["entity_category"] == "diagnostic"
         control.process_message(PHASE_STARTING)
         assert published(mqtt_client, entity.state_topic) == ["starting"]
+
+    def test_run_signal_binary_sensor(self, mqtt_client):
+        control = make_control()
+        entity = MQTTGeneratorRunSignal(
+            generator=control,
+            device_type="source_selector",
+            device_id=1,
+            mqtt_client=mqtt_client,
+        )
+        entity.publish_discovery()
+        config = json.loads(mqtt_client.publish.call_args.args[1])
+        assert config["entity_category"] == "diagnostic"
+        assert (
+            entity.config_topic
+            == "homeassistant/binary_sensor/generator_run_signal/config"
+        )
+        entity.publish_initial_state()
+        assert published(mqtt_client, entity.state_topic) == []
+        # 0x05: AC present, run signal not yet; 0x15: both.
+        control.process_message(ENGINE_RUNNING)
+        assert published(mqtt_client, entity.state_topic) == ["OFF"]
+        control.process_message(
+            can.Message(
+                arbitration_id=0x02140B88,
+                data=bytes.fromhex("15"),
+                is_extended_id=True,
+            )
+        )
+        assert published(mqtt_client, entity.state_topic) == ["OFF", "ON"]

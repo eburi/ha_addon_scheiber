@@ -234,13 +234,19 @@ devices:
         name: "Both Bottom?"
         published: false
 
-  # Generator interface: the SourceSelector node wired to the generator's
-  # remote start/stop lines (CAN address 0x88 = bus_id 1). The generator
-  # section adds switch/button/running/phase entities plus voltage,
-  # frequency and starter-battery sensors. See README "Generator control".
+  # Source selector: the node that measures the AC sources and is wired to
+  # the generator's remote start/stop lines (CAN address 0x88 = bus_id 1).
+  # The generator section adds switch/button/running/phase entities plus
+  # voltage, frequency and starter-battery sensors; "control: false" keeps
+  # the reporting and drops the switch and buttons. The shore section adds
+  # shore voltage and frequency. See README "SourceSelector".
   # - type: source_selector
   #   bus_id: 1
-  #   name: "Generator interface"
+  #   name: "Source selector"
   #   generator:
   #     name: "Generator"
   #     entity_id: "generator"
+  #     # control: false
+  #   shore:
+  #     name: "Shore power"
+  #     entity_id: "shore_power"
