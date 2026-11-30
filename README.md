@@ -150,7 +150,53 @@ The setup UI and MCP server can suggest provisional Bloc7 sensor drafts from obs
 
 ### SourceSelector
 
-SourceSelector devices are supported as AC measurement sensors. They can expose voltage and frequency values from matcher-bound frames such as the observed `0x02040Bxx` family. The bridge does not send SourceSelector relay or source-selection commands, with one exception: the optional `generator` section described below.
+A SourceSelector is the Scheiber node that switches the vessel's AC sources. It measures the generator's and the shore input's voltage and frequency, measures a 12 V battery, and on vessels where the Scheiber control display starts the generator it is also the node that closes the generator's remote start and stop contacts.
+
+The add-on supports it in three ways, which can be combined on one device:
+
+| Section | What it adds | Sends on the bus |
+| --- | --- | --- |
+| `shore` | built-in shore voltage and frequency sensors | nothing |
+| `generator` | built-in generator voltage, frequency, starter battery, running state, and the start/stop switch | the start and stop command, unless `control: false` |
+| `sensors` | free-form matcher-bound sensors, as on a Bloc7 | nothing |
+
+The bridge never sends a source-selection command (`0x02420Bxx`).
+
+What the node reports, as measured on a Lagoon 55 (node `0x0B88`, `bus_id: 1`):
+
+| CAN ID | Content |
+| --- | --- |
+| `0x02040Bxx` | four 16-bit big-endian words: generator volts, generator hertz, shore volts, shore hertz (`00E6 0032` = 230 V, 50 Hz). The generator words are zero while it is stopped |
+| `0x02060Bxx` | word 0: a 12 V battery in 0.1 V, the generator's starter battery (it dips to 10.4-11.0 V at every start) |
+| `0x02140Bxx` | status byte: bit 0 = generator AC present, bit 4 = the generator panel's run signal |
+| `0x02160Bxx` | the node's two relay outputs (start and stop contact), in the Bloc9 status layout |
+| `0x02440Bxx` | bit 0 mirrors the run signal, bit 1 = start contact closed, bit 2 = stop contact closed |
+| `0x02400Bxx` | source selection report: `01` while changing over, then the selected source's code. Logged only, see below |
+| `0x02460Bxx` | generator command *to* the node: `01` start, `02` stop |
+
+#### Shore voltage and frequency (`shore` section)
+
+```yaml
+devices:
+  - type: source_selector
+    bus_id: 1
+    name: Source selector
+    shore:
+      name: Shore power
+      entity_id: shore_power
+```
+
+This publishes `sensor.shore_power_voltage` (V) and `sensor.shore_power_frequency` (Hz) from the third and fourth word of `0x02040Bxx`. A frequency outside 40-70 Hz is a one-frame measurement transient and is dropped together with the voltage of that frame. The entity ids `<entity_id>_voltage` and `<entity_id>_frequency` are reserved.
+
+The section is called `shore` because the Scheiber NMEA 2000 gateway relays this pair as the shore AC input (PGN 127503, instance 0; the generator is instance 2). On one vessel the pair read 205-240 V for 41 hours without a break, generator runs included, which fits an AC bus behind an inverter/charger as well as a shore cable. Give the section the `name` that matches what is wired on your vessel.
+
+#### Source selection
+
+The node reports its selected source on `0x02400Bxx`, and the control display and the installer's tool change it with `0x02420Bxx`. Five command frames have been seen (`02` and `04`), each answered by `01` for one to two seconds and then by the commanded value. Which code is which source is not known, so the add-on logs these frames at INFO level and publishes no entity for them. It never sends `0x02420Bxx`.
+
+#### Free-form sensors (`sensors` section)
+
+For a selector whose frames differ from the layout above, values can still be bound by matcher, exactly as on a Bloc7:
 
 ```yaml
 devices:
@@ -192,16 +238,22 @@ On installations where the Scheiber control panel starts and stops the generator
 | Start | `0x02460Bxx` data `01` | Start relay closed for 30 s |
 | Stop | `0x02460Bxx` data `02` | Stop relay closed for 60 s |
 
+The command is the Scheiber control display's own: a start and a stop pressed on the display at a noted second put exactly this frame on the bus, followed within 3 ms by the node's relay pulse. A start or stop made at the generator's own panel puts no command and no relay pulse on the bus. Only the node's status bits and the AC measurement change, and the add-on follows those, so the switch shows the right state whoever started the generator.
+
 Add a `generator` section to the SourceSelector device to let the add-on send those commands and decode the node's status frames. `bus_id` is the node's address (`0x88` on the bus is `bus_id: 1`, `segment_id: 0`).
 
 ```yaml
 devices:
   - type: source_selector
     bus_id: 1
-    name: Generator interface
+    name: Source selector
     generator:
       name: Generator
       entity_id: generator
+      # control: false   # reporting only: no switch, no buttons, nothing sent
+    shore:
+      name: Shore power
+      entity_id: shore_power
 ```
 
 This publishes:
@@ -212,10 +264,25 @@ This publishes:
 | `button.generator_start`, `button.generator_stop` | explicit one-shot commands for automations |
 | `binary_sensor.generator_running` | `device_class: running` |
 | `sensor.generator_phase` | diagnostic: `starting`, `running`, `stopping`, `stopped` |
+| `binary_sensor.generator_run_signal` | diagnostic: the generator panel's run signal (`0x02140Bxx` bit 4). It blips for about 1.8 s when a start begins and is then on from about 115 V until the stop |
 | `sensor.generator_voltage`, `sensor.generator_frequency` | generator AC output, from `0x02040Bxx` bytes 0-3 |
 | `sensor.generator_battery_voltage` | generator starter battery, from `0x02060Bxx` |
 
-The entity ids `<entity_id>_start`, `_stop`, `_running`, `_phase`, `_voltage`, `_frequency` and `_battery_voltage` are reserved for these entities and may not be used elsewhere in the configuration.
+With `control: false` the switch and the two buttons are not published and the add-on never sends a generator command; everything else in the table stays. Use it where the generator should be watched from Home Assistant but started only by hand.
+
+All of it is plain MQTT with Home Assistant Discovery. With the default prefix the topics for `bus_id: 1` are:
+
+| Topic | Payload |
+| --- | --- |
+| `homeassistant/scheiber/sourceselector/1/generator/state` | `ON` / `OFF`, retained |
+| `homeassistant/scheiber/sourceselector/1/generator/set` | command: `ON` starts, `OFF` stops |
+| `homeassistant/scheiber/sourceselector/1/generator/start/set`, `.../stop/set` | command: `PRESS` |
+| `homeassistant/scheiber/sourceselector/1/generator/running/state` | `ON` / `OFF` |
+| `homeassistant/scheiber/sourceselector/1/generator/run_signal/state` | `ON` / `OFF` |
+| `homeassistant/scheiber/sourceselector/1/generator/phase/state` | `starting`, `running`, `stopping`, `stopped` |
+| `homeassistant/scheiber/sourceselector/1/<sensor name>/state` | number; `<sensor name>` is the sensor's name in lower case with underscores, e.g. `generator_voltage`, `generator_frequency`, `generator_battery_voltage`, `shore_power_voltage`, `shore_power_frequency` |
+
+The entity ids `<entity_id>_start`, `_stop`, `_running`, `_phase`, `_run_signal`, `_voltage`, `_frequency` and `_battery_voltage` are reserved for these entities and may not be used elsewhere in the configuration.
 
 Safety behaviour:
 

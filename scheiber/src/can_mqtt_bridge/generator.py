@@ -9,6 +9,11 @@ One :class:`~scheiber.generator.GeneratorControl` is exposed as:
   one-shot commands for automations.
 - ``binary_sensor.<entity_id>_running`` (``device_class: running``).
 - ``sensor.<entity_id>_phase``: diagnostic text (starting, running, ...).
+- ``binary_sensor.<entity_id>_run_signal``: diagnostic, the generator panel's
+  own run signal as the node reports it.
+
+A generator configured with ``control: false`` is reporting only: the switch
+and the two buttons are not published at all.
 
 The three measurement sensors (voltage, frequency, battery voltage) go through
 the regular :class:`~can_mqtt_bridge.sensor.MQTTSensor` path.
@@ -314,6 +319,42 @@ class MQTTGeneratorPhase(_GeneratorEntityBase):
         self.publish_state()
 
 
+class MQTTGeneratorRunSignal(_GeneratorEntityBase):
+    """Diagnostic binary sensor for the generator panel's run signal."""
+
+    component = "binary_sensor"
+    suffix = "_run_signal"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.state_topic = f"{self.base_topic}/run_signal/state"
+        self.generator.subscribe(self._on_generator_state_change)
+
+    def publish_discovery(self) -> None:
+        config = self._discovery_base()
+        config.update(
+            {
+                "state_topic": self.state_topic,
+                "entity_category": "diagnostic",
+                "payload_on": "ON",
+                "payload_off": "OFF",
+                "icon": "mdi:engine-outline",
+            }
+        )
+        self._publish_discovery(config)
+
+    def publish_state(self) -> None:
+        run_signal = self.generator.run_signal
+        if run_signal is None:
+            return
+        payload = "ON" if run_signal else "OFF"
+        self.mqtt_client.publish(self.state_topic, payload, retain=True, qos=1)
+        self.logger.info(f"Published state to {self.state_topic}: {payload}")
+
+    def _on_generator_state_change(self, state: Dict[str, Any]) -> None:
+        self.publish_state()
+
+
 def create_generator_entities(
     generator: Any,
     device_type: str,
@@ -323,7 +364,7 @@ def create_generator_entities(
     mqtt_topic_prefix: str = "homeassistant",
     read_only: bool = False,
 ):
-    """Build the full entity set for one generator control."""
+    """Build the entity set for one generator; reporting only without control."""
     common = dict(
         generator=generator,
         device_type=device_type,
@@ -333,10 +374,15 @@ def create_generator_entities(
         mqtt_topic_prefix=mqtt_topic_prefix,
         read_only=read_only,
     )
-    return [
-        MQTTGeneratorSwitch(**common),
-        MQTTGeneratorButton("start", **common),
-        MQTTGeneratorButton("stop", **common),
+    entities = []
+    if getattr(generator, "control_enabled", True):
+        entities += [
+            MQTTGeneratorSwitch(**common),
+            MQTTGeneratorButton("start", **common),
+            MQTTGeneratorButton("stop", **common),
+        ]
+    return entities + [
         MQTTGeneratorRunning(**common),
         MQTTGeneratorPhase(**common),
+        MQTTGeneratorRunSignal(**common),
     ]

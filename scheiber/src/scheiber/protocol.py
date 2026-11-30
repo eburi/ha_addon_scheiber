@@ -17,6 +17,8 @@ SOURCE_SELECTOR_AC_PREFIX = 0x02040B00
 SOURCE_SELECTOR_DC_PREFIX = 0x02060B00
 SOURCE_SELECTOR_ENGINE_STATE_PREFIX = 0x02140B00
 SOURCE_SELECTOR_OUTPUT_STATE_PREFIX = 0x02160B00
+SOURCE_SELECTOR_SELECTION_PREFIX = 0x02400B00
+SOURCE_SELECTOR_SELECT_COMMAND_PREFIX = 0x02420B00
 SOURCE_SELECTOR_PHASE_PREFIX = 0x02440B00
 SOURCE_SELECTOR_COMMAND_PREFIX = 0x02460B00
 
@@ -25,6 +27,19 @@ SOURCE_SELECTOR_COMMAND_PREFIX = 0x02460B00
 # relay (output 2) for 60 s on STOP. See plan/generator-control.md.
 GENERATOR_COMMAND_START = 0x01
 GENERATOR_COMMAND_STOP = 0x02
+
+# Bits of the engine-state byte (SOURCE_SELECTOR_ENGINE_STATE_PREFIX).
+SOURCE_SELECTOR_ENGINE_AC_PRESENT_BIT = 0x01
+SOURCE_SELECTOR_ENGINE_RUN_SIGNAL_BIT = 0x10
+# Bits of the phase byte (SOURCE_SELECTOR_PHASE_PREFIX): bit 0 mirrors the
+# run signal, bits 1 and 2 follow the start and stop relay outputs.
+SOURCE_SELECTOR_PHASE_RUN_SIGNAL_BIT = 0x01
+SOURCE_SELECTOR_PHASE_START_OUTPUT_BIT = 0x02
+SOURCE_SELECTOR_PHASE_STOP_OUTPUT_BIT = 0x04
+# Value of the selection report (SOURCE_SELECTOR_SELECTION_PREFIX) while the
+# node changes over between sources. The add-on never sends the matching
+# select command (SOURCE_SELECTOR_SELECT_COMMAND_PREFIX).
+SOURCE_SELECTOR_SELECTION_CHANGING = 0x01
 
 
 def format_route_slug(bus_id: int, segment_id: int = 0) -> str:
@@ -88,6 +103,11 @@ def classify_message_family(arbitration_id: int) -> Optional[Dict[str, Any]]:
         SOURCE_SELECTOR_DC_PREFIX: ("source_selector", "dc_measurement"),
         SOURCE_SELECTOR_ENGINE_STATE_PREFIX: ("source_selector", "engine_state"),
         SOURCE_SELECTOR_OUTPUT_STATE_PREFIX: ("source_selector", "output_state"),
+        SOURCE_SELECTOR_SELECTION_PREFIX: ("source_selector", "selection"),
+        SOURCE_SELECTOR_SELECT_COMMAND_PREFIX: (
+            "source_selector",
+            "select_command",
+        ),
         SOURCE_SELECTOR_PHASE_PREFIX: ("source_selector", "phase"),
         SOURCE_SELECTOR_COMMAND_PREFIX: ("source_selector", "command"),
     }

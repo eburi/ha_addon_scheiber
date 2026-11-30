@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.3.0] - 2026-11-29
+
+### Added
+- Shore voltage and frequency from the SourceSelector. A `shore:` section (`name`, `entity_id`) on a `source_selector` device publishes `sensor.<entity_id>_voltage` and `sensor.<entity_id>_frequency` from the third and fourth word of the `0x02040Bxx` AC frame, with the same 40-70 Hz transient filter as the generator pair. No matcher configuration is needed and nothing is sent on the bus
+- Reporting-only generator: `control: false` in the `generator:` section keeps the running state, phase and measurements and publishes neither the switch nor the start/stop buttons. Every command is refused in the device layer as well
+- `binary_sensor.<entity_id>_run_signal` (diagnostic): the generator panel's run signal, bit 4 of the `0x02140Bxx` status byte, mirrored in bit 0 of `0x02440Bxx`
+- The source-selection report `0x02400Bxx` and the select command `0x02420Bxx` are classified and logged instead of being reported as unknown arbitration IDs. No entity is published for them and the add-on never sends a select command: which code means which source is not known yet
+
+### Changed
+- The control phase byte `0x02440Bxx` is decoded as the bit field it is (bit 1 = start contact, bit 2 = stop contact). A relay pulse is now tracked from it as well, so the interlock still holds when the `0x02160Bxx` output frame of a pulse is missed
+- README and `plan/generator-control.md` carry the findings of November 2026: the command frame is the Scheiber control display's own (start and stop pressed at a noted second), a start at the generator's own panel puts no command on the bus, and the second pair of the AC frame is what the Scheiber gateway relays to NMEA 2000 as the shore input
+
 ## [7.2.0] - 2026-11-02
 
 ### Added

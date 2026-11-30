@@ -97,6 +97,8 @@ class TestArbitrationIds:
         assert classify_message_family(0x02140B88)["family"] == "engine_state"
         assert classify_message_family(0x02440B88)["family"] == "phase"
         assert classify_message_family(0x02060B88)["family"] == "dc_measurement"
+        assert classify_message_family(0x02400B88)["family"] == "selection"
+        assert classify_message_family(0x02420B88)["family"] == "select_command"
 
 
 class TestDecoding:
@@ -182,6 +184,56 @@ class TestDecoding:
         control.process_message(STOP_RELAY_ON)
         control.process_message(PHASE_STOPPED)
         assert control.stop_pulse_active is False
+
+    def test_phase_bits_track_pulses_when_output_frame_is_missed(self):
+        control, _, _ = make_control()
+        control.process_message(PHASE_STARTING)  # 0x02: start relay bit
+        assert control.start_pulse_active is True
+        assert control.stop_pulse_active is False
+        control.process_message(PHASE_RUNNING)  # 0x01: relay released
+        assert control.start_pulse_active is False
+
+        control.process_message(PHASE_STOPPING)  # 0x05: stop relay bit
+        assert control.stop_pulse_active is True
+        control.process_message(frame(0x02440B88, "04"))
+        assert control.stop_pulse_active is True
+        control.process_message(PHASE_STOPPED)
+        assert control.stop_pulse_active is False
+
+    def test_run_signal_from_engine_state_bit4(self):
+        control, _, _ = make_control()
+        assert control.run_signal is None
+        control.process_message(ENGINE_START_TRANSIENT)  # 0x14: blip at start
+        assert control.run_signal is True
+        assert control.running is False
+        control.process_message(ENGINE_STOPPED)  # 0x04
+        assert control.run_signal is False
+        control.process_message(frame(0x02140B88, "15"))
+        assert control.run_signal is True
+        assert control.running is True
+        assert control.get_state()["run_signal"] is True
+
+    def test_run_signal_falls_back_to_phase_bit0(self):
+        control, _, _ = make_control()
+        control.process_message(frame(0x02440B88, "03"))
+        assert control.run_signal is True
+        control.process_message(PHASE_STARTING)
+        assert control.run_signal is False
+
+    def test_start_at_generator_panel_needs_no_command_frame(self):
+        """No 0246 and no relay pulse: the status bits alone carry the start."""
+        control, send, _ = make_control()
+        control.process_message(AC_STOPPED)
+        control.process_message(ENGINE_STOPPED)
+        assert control.running is False
+        control.process_message(ENGINE_START_TRANSIENT)
+        control.process_message(ENGINE_RUNNING)
+        control.process_message(AC_RUNNING)
+        assert control.running is True
+        assert control.start_pulse_active is False
+        # And it can be stopped from here.
+        control.stop()
+        send.assert_called_once_with(0x02460B88, b"\x02")
 
     def test_sensors_exposed(self):
         control, _, _ = make_control()
@@ -312,6 +364,17 @@ class TestCommandsAndInterlock:
         assert not control.stop_pulse_active
         assert control.phase_name == "stopped"
 
+    def test_reporting_only_refuses_every_command(self):
+        control, send, _ = make_control(control_enabled=False)
+        control.process_message(AC_STOPPED)
+        with pytest.raises(GeneratorInterlockError, match="control is disabled"):
+            control.start()
+        control.process_message(AC_RUNNING)
+        assert control.running is True
+        with pytest.raises(GeneratorInterlockError, match="control is disabled"):
+            control.stop()
+        send.assert_not_called()
+
 
 class TestReadOnlyBus:
     def test_read_only_bus_blocks_generator_command(self):
@@ -402,3 +465,88 @@ class TestSourceSelectorIntegration:
         restored = self.make_device()
         restored.restore_from_state(state)
         assert restored.generator.frequency_sensor.get_value() == 50.0
+
+
+class TestShoreMonitoring:
+    """Shore volts and hertz are the third and fourth word of 0x02040Bxx."""
+
+    def make_device(self, **extra):
+        config = {"shore": {"name": "Shore power", "entity_id": "shore_power"}}
+        config.update(extra)
+        can_bus = Mock()
+        return SourceSelectorDevice(device_id=1, can_bus=can_bus, config=config)
+
+    def test_shore_section_adds_two_sensors_and_no_control(self):
+        device = self.make_device()
+        assert device.get_generators() == []
+        sensors = device.get_sensors()
+        assert [s.entity_id for s in sensors] == [
+            "shore_power_voltage",
+            "shore_power_frequency",
+        ]
+        assert [s.unit_of_measurement for s in sensors] == ["V", "Hz"]
+        assert [s.device_class for s in sensors] == ["voltage", "frequency"]
+
+    def test_shore_words_decoded(self):
+        device = self.make_device()
+        device.process_message(AC_STOPPED)  # 0000 0000 00E6 0032
+        assert device.shore.voltage_sensor.get_value() == 230.0
+        assert device.shore.frequency_sensor.get_value() == 50.0
+        device.process_message(AC_RUNNING)  # 00F0 0032 00EB 0032
+        assert device.shore.voltage_sensor.get_value() == 235.0
+
+    def test_shore_gone_reads_zero(self):
+        device = self.make_device()
+        device.process_message(AC_STOPPED)
+        device.process_message(frame(0x02040B88, "00F0003200000000"))
+        assert device.shore.voltage_sensor.get_value() == 0.0
+        assert device.shore.frequency_sensor.get_value() == 0.0
+
+    def test_shore_frequency_transient_is_ignored(self):
+        device = self.make_device()
+        device.process_message(AC_STOPPED)
+        device.process_message(frame(0x02040B88, "0000000000E6041A"))
+        assert device.shore.frequency_sensor.get_value() == 50.0
+
+    def test_short_frame_is_ignored(self):
+        device = self.make_device()
+        device.process_message(frame(0x02040B88, "00E60032"))
+        assert device.shore.voltage_sensor.get_value() is None
+
+    def test_other_selector_address_is_not_decoded(self):
+        device = self.make_device()
+        device.process_message(frame(0x02040B90, "0000000000E60032"))
+        assert device.shore.voltage_sensor.get_value() is None
+
+    def test_shore_and_generator_share_the_frame(self):
+        device = self.make_device(
+            generator={"name": "Generator", "entity_id": "generator"}
+        )
+        device.process_message(AC_RUNNING)
+        values = {s.entity_id: s.get_value() for s in device.get_sensors()}
+        assert values["generator_voltage"] == 240.0
+        assert values["generator_frequency"] == 50.0
+        assert values["shore_power_voltage"] == 235.0
+        assert values["shore_power_frequency"] == 50.0
+
+    def test_selection_frames_are_known_and_never_answered(self):
+        device = self.make_device()
+        system = ScheiberSystem(devices=[device], can_bus=device.can_bus)
+        system._on_can_message(frame(0x02420B88, "02"))
+        system._on_can_message(frame(0x02400B88, "01"))
+        assert device.selection == 0x01
+        system._on_can_message(frame(0x02400B88, "02"))
+        assert device.selection == 0x02
+        assert 0x02400B88 not in system._unknown_ids
+        assert 0x02420B88 not in system._unknown_ids
+        device.can_bus.send_message.assert_not_called()
+
+    def test_control_false_reaches_the_generator(self):
+        device = self.make_device(
+            generator={"name": "Generator", "entity_id": "generator", "control": False}
+        )
+        assert device.generator.control_enabled is False
+        device.process_message(AC_STOPPED)
+        with pytest.raises(GeneratorInterlockError):
+            device.generator.start()
+        device.can_bus.send_message.assert_not_called()

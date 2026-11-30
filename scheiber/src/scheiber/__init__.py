@@ -227,7 +227,8 @@ def _create_devices(
                 f"Created SourceSelector device: bus_id={device_id}, "
                 f"segment_id={segment_id}, "
                 f"{len(device.get_sensors())} sensors, "
-                f"{len(device.get_generators())} generator controls"
+                f"{len(device.get_generators())} generator controls, "
+                f"shore monitoring {'on' if device.shore else 'off'}"
             )
         elif device_type == "air_switch":
             device = AirSwitchDevice(
