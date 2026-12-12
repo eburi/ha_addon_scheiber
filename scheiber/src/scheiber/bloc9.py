@@ -300,6 +300,14 @@ class Bloc9Device(ScheiberCanDevice):
             except Exception as e:  # pragma: no cover - defensive
                 self.logger.error(f"Stale recovery check failed for {output}: {e}")
 
+    def _check_load_release(self) -> None:
+        """Release sensed loads whose load bit has stayed clear."""
+        for output in (*self.lights, *self.switches, *self.pulses):
+            try:
+                output.check_load_release()
+            except Exception as e:  # pragma: no cover - defensive
+                self.logger.error(f"Load release check failed for {output}: {e}")
+
     def get_stale_outputs(self) -> List[str]:
         """Return entity IDs of outputs currently reporting a stale setpoint."""
         return [
@@ -340,6 +348,9 @@ class Bloc9Device(ScheiberCanDevice):
         # status frames are sent on change only, so a recovered output goes silent
         # rather than announcing itself. Use this ~1 Hz tick to expire stale reports.
         self._check_stale_recovery()
+        # The same tick releases a sensed load: a chattering load bit must stay
+        # clear for a while before the load is reported gone.
+        self._check_load_release()
 
         # Build output info dict - include all 6 outputs
         outputs = {}

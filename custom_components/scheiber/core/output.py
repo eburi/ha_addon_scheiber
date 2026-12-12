@@ -34,6 +34,18 @@ class Output:
     #: positive signal. Recovery is polled from the device heartbeat (~1 Hz).
     STALE_RECOVERY_SECONDS = 60.0
 
+    #: Bit 3 of the state byte: the Bloc9 senses load current on the output,
+    #: independently of the switch. On an output that is permanently on (a
+    #: pressure pump, an automatic bilge pump) it is set exactly while the
+    #: consumer behind it draws current.
+    LOAD_BIT = 0x08
+
+    #: The load bit chatters at up to 10 Hz when the current sits at the
+    #: module's threshold (pump start and stop, a small lamp). Load is reported
+    #: at once and released only after the bit has been clear this long, so one
+    #: run is one episode. Release is polled from the device heartbeat (~1 Hz).
+    LOAD_RELEASE_SECONDS = 2.0
+
     def __init__(
         self,
         device_id: int,
@@ -76,8 +88,13 @@ class Output:
         self._stale_last_seen: Optional[float] = None
         self._stale_brightness: Optional[int] = None
 
+        # Load sensing (see LOAD_* class constants)
+        self._load = False
+        self._load_clear_since: Optional[float] = None
+
         # Observers
         self._observers: List[Callable[[Dict[str, Any]], None]] = []
+        self._load_observers: List[Callable[[bool], None]] = []
 
     def get_matchers(self):
         """
@@ -127,8 +144,8 @@ class Output:
             switch_nr: Switch number (0-5)
 
         Returns:
-            Dict with brightness, mode_byte, state_byte and energised, or None
-            if the frame is too short.
+            Dict with brightness, mode_byte, state_byte, energised and load,
+            or None if the frame is too short.
         """
         if len(msg.data) < 8:
             return None
@@ -143,6 +160,8 @@ class Output:
             "state_byte": state_byte,
             # Bit 0 of either byte means the output is actually energised.
             "energised": bool(mode_byte & 0x01) or bool(state_byte & 0x01),
+            # Bit 3 of the state byte means load current is sensed.
+            "load": bool(state_byte & Output.LOAD_BIT),
         }
 
     @staticmethod
@@ -195,7 +214,7 @@ class Output:
 
     def decode_and_track(self, msg: can.Message) -> Tuple[bool, int]:
         """
-        Decode this output's state and feed the stale-setpoint detector.
+        Decode this output's state and feed the stale and load trackers.
 
         Args:
             msg: CAN message that matched this output
@@ -208,9 +227,84 @@ class Output:
             return (False, 0)
 
         self._note_stale_sample(frame)
+        self._note_load_sample(frame)
 
         state = frame["energised"]
         return (state, frame["brightness"] if state else 0)
+
+    def _note_load_sample(
+        self, frame: Dict[str, Any], now: Optional[float] = None
+    ) -> None:
+        """
+        Record one status frame for load sensing.
+
+        Args:
+            frame: Result of decode_output_frame()
+            now: Monotonic timestamp, injectable for tests
+        """
+        if now is None:
+            now = time.monotonic()
+
+        if not frame["energised"]:
+            # An output that is off feeds nothing. The bit is seen for a single
+            # 0.1 s frame on outputs that are off; that is not a load.
+            self._load_clear_since = None
+            self._set_load(False)
+        elif frame["load"]:
+            self._load_clear_since = None
+            self._set_load(True)
+        elif self._load and self._load_clear_since is None:
+            # Released by check_load_release() unless the bit comes back.
+            self._load_clear_since = now
+
+    def check_load_release(self, now: Optional[float] = None) -> None:
+        """
+        Release a reported load once the load bit has stayed clear long enough.
+
+        Call this periodically; the device heartbeat (~1 Hz) is a good clock.
+
+        Args:
+            now: Monotonic timestamp, injectable for tests
+        """
+        if not self._load or self._load_clear_since is None:
+            return
+
+        if now is None:
+            now = time.monotonic()
+
+        if now - self._load_clear_since < self.LOAD_RELEASE_SECONDS:
+            return
+
+        self._load_clear_since = None
+        self._set_load(False)
+
+    def _set_load(self, load: bool) -> None:
+        if self._load == load:
+            return
+        self._load = load
+        self.logger.info(
+            f"Output '{self.name}' (S{self.switch_nr + 1}) on bloc9 "
+            f"{self._route_slug()} load {'detected' if load else 'released'}"
+        )
+        for observer in self._load_observers:
+            try:
+                observer(load)
+            except Exception as e:
+                self.logger.error(f"Error in load observer callback: {e}")
+
+    def has_load(self) -> bool:
+        """Return True while the Bloc9 senses load current on this output."""
+        return self._load
+
+    def subscribe_load(self, callback: Callable[[bool], None]) -> None:
+        """
+        Subscribe to load changes.
+
+        Args:
+            callback: Function called as callback(load) when the load state changes
+        """
+        if callback not in self._load_observers:
+            self._load_observers.append(callback)
 
     def _note_stale_sample(
         self, frame: Dict[str, Any], now: Optional[float] = None

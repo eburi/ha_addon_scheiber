@@ -23,6 +23,7 @@ from .air_switch_button import MQTTAirSwitchButton
 from .button import MQTTButton
 from .generator import create_generator_entities
 from .light import MQTTLight
+from .load_sensor import MQTTLoadSensor
 from .logical_entity import MQTTLogicalButton, MQTTLogicalLight, MQTTLogicalSwitch
 from .sensor import MQTTSensor
 from .stale_indicator import MQTTStaleIndicator
@@ -107,6 +108,7 @@ class MQTTBridge:
         # System-level diagnostic entity. Kept out of _mqtt_entities because it
         # has no command topic and must not join the command dispatch path.
         self._stale_indicator: Optional[MQTTStaleIndicator] = None
+        self._load_sensors: List[MQTTLoadSensor] = []
 
     def start(self):
         """Start the bridge."""
@@ -219,6 +221,10 @@ class MQTTBridge:
             mqtt_light.subscribe_to_commands()
             mqtt_light.publish_initial_state()
             self._mqtt_entities.append(mqtt_light)
+            # A lamp's load says little day to day: published, not enabled.
+            self._setup_load_sensor(
+                entries, device_class="power", enabled_by_default=False
+            )
 
         for entity_id, entries in switch_entries.items():
             if len(entries) > 1:
@@ -247,6 +253,9 @@ class MQTTBridge:
             mqtt_switch.subscribe_to_commands()
             mqtt_switch.publish_initial_state()
             self._mqtt_entities.append(mqtt_switch)
+            self._setup_load_sensor(
+                entries, device_class="running", enabled_by_default=True
+            )
 
         for entity_id, entries in pulse_entries.items():
             if len(entries) > 1:
@@ -275,6 +284,29 @@ class MQTTBridge:
             mqtt_button.subscribe_to_commands()
             mqtt_button.publish_initial_state()
             self._mqtt_entities.append(mqtt_button)
+
+    def _setup_load_sensor(
+        self,
+        entries: List[Dict[str, Any]],
+        device_class: str,
+        enabled_by_default: bool,
+    ):
+        """Create the load binary sensor next to a Bloc9 switch or light."""
+        entry = entries[0]
+        load_sensor = MQTTLoadSensor(
+            hardware_outputs=[e["hardware"] for e in entries],
+            device_type=entry["device_type"],
+            device_id=entry["device_id"],
+            segment_id=entry["segment_id"],
+            mqtt_client=self.mqtt_client,
+            mqtt_topic_prefix=self.mqtt_topic_prefix,
+            device_class=device_class,
+            enabled_by_default=enabled_by_default,
+        )
+        load_sensor.publish_discovery()
+        load_sensor.publish_availability(True)
+        load_sensor.publish_state()
+        self._load_sensors.append(load_sensor)
 
     def _setup_sensor_device(self, device):
         """Setup MQTT sensors for a single device."""
@@ -383,6 +415,9 @@ class MQTTBridge:
             if self._stale_indicator is not None:
                 self._stale_indicator.publish_availability(True)
                 self._stale_indicator.publish_state()
+            for load_sensor in self._load_sensors:
+                load_sensor.publish_availability(True)
+                load_sensor.publish_state()
         else:
             self.logger.error(f"Failed to connect to MQTT broker: {rc}")
 

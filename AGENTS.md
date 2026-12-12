@@ -45,6 +45,7 @@ Important Bloc9 protocol details:
 - State change CAN IDs are `0x021606xx` for S1/S2, `0x021806xx` for S3/S4, and `0x021A06xx` for S5/S6.
 - State change payloads are 8 bytes. Lower output state is in bytes 0-3; higher output state is in bytes 4-7.
 - Heartbeat/status messages are not light/switch state updates.
+- Bit 3 (`0x08`) of an output's state byte means load current is sensed on the output. It changes without the on/off state changing and must never be read as ON.
 - Bloc9 reports full-on non-PWM outputs as `state=ON, brightness=0`; MQTT-facing light state must translate that to brightness `255`.
 
 ## Configuration and startup
