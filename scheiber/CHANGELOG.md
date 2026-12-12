@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [7.4.0] - 2026-12-12
+## [7.5.0] - 2026-12-12
 
 ### Added
 - Load sensing on Bloc9 outputs. Bit 3 of an output's state byte is set while the Bloc9 senses load current on it, independently of the switch. Every configured switch and light gets `binary_sensor.<entity_id>_load`: device class `running` and enabled for switches, device class `power` and disabled by default for lights. On an output that is permanently on (a freshwater pressure pump, an automatic bilge pump) the sensor is ON exactly while the pump runs. The load is reported at once and released after the bit has stayed clear for 2 s, because the bit chatters at up to 10 Hz when the current sits at the module's threshold; the bit on an output that is off is ignored. Measured on Snowdrop: 184 pump runs in two days from 1015 raw edges. See `plan/bloc9-load-sensing.md`
