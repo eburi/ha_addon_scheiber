@@ -90,6 +90,15 @@ bridge publishes them as one logical Home Assistant entity.
 - The setup UI is available through Home Assistant ingress when
   `web_ui_enabled` is turned on.
 
+### Load sensing
+
+A Bloc9 reports, next to the on/off state of an output, whether load current flows on it (bit 3 of the output's state byte). The add-on publishes this as `binary_sensor.<entity_id>_load` for every configured switch and light:
+
+- For switches the sensor is enabled and has device class `running`. On an output that is always on, such as a freshwater pressure pump or an automatic bilge pump, it is ON exactly while the pump runs. Use it for automations: a bilge pump that runs at all, a freshwater pump that runs for minutes.
+- For lights the sensor has device class `power` and is disabled by default.
+
+The load is a yes/no signal with a threshold inside the Bloc9, not a current measurement. Small consumers stay below the threshold. The sensor turns ON at once and OFF two to three seconds after the load is gone, so a signal that flickers at the threshold counts as one run. After an add-on restart it reads OFF until the Bloc9 sends its next status frame.
+
 ## Safety notes
 
 - Start by exposing only non-critical outputs.
