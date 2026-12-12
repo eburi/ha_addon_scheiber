@@ -13,11 +13,11 @@ Evidence:
 
 - The freshwater pressure pump's output is permanently on and never changes
   state. Its bit 3 comes and goes in episodes the length of a pump run:
-  about 90 to 290 a day, median 11 to 14 s once flicker is merged, the
-  longest several minutes.
+  184 runs in the two days replayed through the decoder (1015 raw edges),
+  median 14 s, the longest six minutes.
 - The automatic bilge pump outputs are permanently on as well. Bit 3 shows
-  rare short pulses there (typically 3.3 s), and none on the manual bilge
-  pump outputs, which are off.
+  rare short pulses there (typically 3.3 s), and nothing but one
+  single-frame blip on the manual bilge pump outputs, which are off.
 - No other frame on the bus accompanies a bit 3 edge. The wired button panel
   has a second LED on these buttons that lights while the pump runs; the
   status frame is the only place it can read that from.
