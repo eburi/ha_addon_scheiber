@@ -135,50 +135,70 @@ class TestSendRemoteFrame:
             bus.send_message(arbitration_id, b"\x00")
         bus.bus.send.assert_not_called()
 
+    @staticmethod
+    def _source_files():
+        return [
+            path
+            for root in (SRC_ROOT, REPO_ROOT / "custom_components")
+            for path in root.rglob("*.py")
+            if ".venv" not in path.parts and "tests" not in path.parts
+        ]
+
     def test_no_other_code_builds_a_remote_frame(self):
         # Only the bus wrapper builds a remote frame to send; the candump
-        # reader builds them from log lines and never sends.
+        # reader builds them from log lines and never sends. Looks for the
+        # keyword, an assignment to the attribute and the RTR flag of raw
+        # sockets.
         allowed = {
             SRC_ROOT / "scheiber" / "can_bus.py",
             SRC_ROOT / "scheiber" / "candump.py",
             REPO_ROOT / "custom_components" / "scheiber" / "core" / "can_bus.py",
             REPO_ROOT / "custom_components" / "scheiber" / "core" / "candump.py",
         }
-        files = [
-            path
-            for root in (SRC_ROOT, REPO_ROOT / "custom_components")
-            for path in root.rglob("*.py")
-            if ".venv" not in path.parts and "tests" not in path.parts
-        ]
         offenders = []
-        for path in files:
-            tree = ast.parse(path.read_text(), filename=str(path))
+        for path in self._source_files():
+            source = path.read_text()
+            tree = ast.parse(source, filename=str(path))
             for node in ast.walk(tree):
-                if isinstance(node, ast.keyword) and node.arg == "is_remote_frame":
-                    if path not in allowed:
-                        offenders.append(f"{path}:{node.value.lineno}")
+                builds = (
+                    isinstance(node, ast.keyword) and node.arg == "is_remote_frame"
+                ) or (
+                    isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+                    and any(
+                        isinstance(target, ast.Attribute)
+                        and target.attr == "is_remote_frame"
+                        for target in (
+                            node.targets
+                            if isinstance(node, ast.Assign)
+                            else [node.target]
+                        )
+                    )
+                )
+                if builds and path not in allowed:
+                    offenders.append(f"{path}:{node.value.lineno}")
+            if "CAN_RTR_FLAG" in source and "send" in source.replace("sendall", ""):
+                # can_record_raw.py only reads the flag of received frames.
+                if path.name != "can_record_raw.py":
+                    offenders.append(f"{path}: raw RTR flag")
         assert offenders == []
 
     def test_only_the_bus_wrapper_sends(self):
-        files = [
-            path
-            for root in (SRC_ROOT, REPO_ROOT / "custom_components")
-            for path in root.rglob("*.py")
-            if ".venv" not in path.parts and "tests" not in path.parts
-        ]
+        # Any ``<x>.send(...)`` call in the add-on and the integration: only
+        # ScheiberCanBus may make one (MQTT goes through publish()).
         senders = set()
-        for path in files:
+        for path in self._source_files():
             tree = ast.parse(path.read_text(), filename=str(path))
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "send"
-                    and isinstance(node.func.value, ast.Attribute)
-                    and node.func.value.attr == "bus"
+                    and node.func.attr in {"send", "send_periodic", "sendto"}
                 ):
-                    senders.add(path.name)
-        assert senders == {"can_bus.py"}
+                    senders.add(path.relative_to(REPO_ROOT).as_posix())
+        assert senders == {
+            "scheiber/src/scheiber/can_bus.py",
+            "custom_components/scheiber/core/can_bus.py",
+        }
 
 
 def _devices():
@@ -247,8 +267,10 @@ class TestStatePoller:
             if bus.bus.send.call_count == 10:
                 break
             poller._stop.wait(0.01)
+        thread = poller._thread
         poller.stop()
         assert bus.bus.send.call_count == 10
+        assert thread is not None and not thread.is_alive()
 
 
 class TestSystemPoll:

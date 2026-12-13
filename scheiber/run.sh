@@ -34,6 +34,7 @@ bashio::log.info "Data directory: ${DATA_DIR}"
 bashio::log.info "Configuration File: ${CONFIG_FILE}"
 bashio::log.info "Web UI enabled: ${WEB_UI_ENABLED}"
 bashio::log.info "MCP server enabled: ${MCP_SERVER_ENABLED}"
+bashio::log.info "Poll state on start: ${POLL_STATE_ON_START}"
 
 if [ "${WEB_UI_ENABLED}" = "true" ] || [ "${MCP_SERVER_ENABLED}" = "true" ]; then
     bashio::log.info "Management server will bind to 0.0.0.0"
