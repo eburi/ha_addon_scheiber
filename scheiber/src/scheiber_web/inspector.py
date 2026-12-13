@@ -87,8 +87,25 @@ def _format_command_state(switch_nr: int, mode: int, brightness: int) -> str:
     return f"{output_name}: mode 0x{mode:02X}"
 
 
-def _describe_known_message(arbitration_id: int, data: bytes) -> Dict[str, Any]:
+def _describe_known_message(
+    arbitration_id: int, data: bytes, remote_only: bool = False
+) -> Dict[str, Any]:
     """Return decoded human-readable metadata for known CAN messages."""
+    if remote_only:
+        # Only remote frames seen: there is no data to decode.
+        frame = classify_frame(arbitration_id)
+        if frame is None:
+            return {"is_known": False, "known_kind": None, "known_messages": []}
+        who = frame["module_label"] or f"type {frame['module_type']}"
+        route = f" #{frame['route_slug']}" if frame["route_slug"] else ""
+        return {
+            "is_known": True,
+            "known_kind": frame["family_name"],
+            "known_messages": [
+                f"{who}{route} {frame['family_name'].replace('_', ' ')}",
+                "remote frame only (a request, no data)",
+            ],
+        }
     msg = can.Message(
         arbitration_id=arbitration_id,
         data=data,
@@ -239,7 +256,9 @@ class CanInspector:
                 freq = entry["count"] / elapsed if elapsed > 0 else 0.0
                 last_data = list(entry["last_data"])
                 prev_data = list(entry["prev_data"]) if entry["prev_data"] else None
-                known_info = _describe_known_message(arb_id, entry["last_data"])
+                known_info = _describe_known_message(
+                    arb_id, entry["last_data"], remote_only=entry["count"] == 0
+                )
                 entries.append(
                     {
                         "arbitration_id": f"0x{arb_id:08X}",
@@ -282,7 +301,9 @@ class CanInspector:
 
             last_data = entry["last_data"]
             prev_data = entry["prev_data"]
-            known_info = _describe_known_message(arb_id, last_data)
+            known_info = _describe_known_message(
+                arb_id, last_data, remote_only=entry["count"] == 0
+            )
 
             history_out = []
             raw_history = list(entry["history"])  # oldest → newest

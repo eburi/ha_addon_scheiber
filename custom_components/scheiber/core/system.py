@@ -85,6 +85,7 @@ class ScheiberSystem:
             device for device in devices if hasattr(device, "check_timeouts")
         ]
         self._last_timeout_check: Optional[float] = None
+        self._timeout_timer: Optional[threading.Timer] = None
 
         # Aggregate stale-output tracking (see get_stale_outputs)
         self._stale_observers: List[Callable[[bool], None]] = []
@@ -173,11 +174,19 @@ class ScheiberSystem:
         if self.state_file:
             self._schedule_state_save()
 
+        # Time-based checks must run when the bus is silent too: a dead bus
+        # must not leave the gateway's relay reading "running".
+        self._schedule_timeout_check()
+
         self.logger.info(f"Scheiber system started with {len(self.devices)} devices")
 
     def stop(self) -> None:
         """Stop CAN message processing."""
         self._running = False
+
+        if self._timeout_timer:
+            self._timeout_timer.cancel()
+            self._timeout_timer = None
 
         # Cancel state save timer
         if self._state_timer:
@@ -287,6 +296,20 @@ class ScheiberSystem:
             self.logger.warning(
                 f"Unknown CAN ID: 0x{msg.arbitration_id:08X} " f"Data: {msg.data.hex()}"
             )
+
+    def _schedule_timeout_check(self) -> None:
+        """Run the time-based checks once a second, frames or not."""
+        if not self._running or not self._timed_devices:
+            return
+
+        def tick():
+            if self._running:
+                self._check_timeouts()
+                self._schedule_timeout_check()
+
+        self._timeout_timer = threading.Timer(1.0, tick)
+        self._timeout_timer.daemon = True
+        self._timeout_timer.start()
 
     def _check_timeouts(self, now: Optional[float] = None) -> None:
         """Run the devices' time-based checks, at most once a second."""

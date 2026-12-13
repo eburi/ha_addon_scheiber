@@ -289,3 +289,34 @@ class TestSystemLogs:
         _route(system, frames)
         # The S5 test switched it on and off; the polls in between are not data.
         assert [c["state"] for c in changes] == [True, False]
+
+
+def test_relay_goes_unknown_on_a_silent_bus():
+    """The timeout tick runs without frames: a dead bus is not 'running'."""
+    import time
+
+    clock = {"now": 0.0}
+    gateway = GatewayDevice(
+        device_id=0, can_bus=MagicMock(), clock=lambda: clock["now"]
+    )
+    bus = MagicMock()
+    system = ScheiberSystem(can_bus=bus, devices=[gateway])
+    system.start()
+    try:
+        system._on_can_message(
+            can.Message(
+                arbitration_id=0x0E602380, data=bytes.fromhex("000A020105FFFFFF")
+            )
+        )
+        system._on_can_message(
+            can.Message(arbitration_id=0x00002380, data=bytes.fromhex("08120128FC"))
+        )
+        assert gateway.relay.is_on() is True
+        clock["now"] = 60.0  # then nothing arrives at all
+        for _ in range(30):
+            if gateway.relay.is_on() is None:
+                break
+            time.sleep(0.1)
+        assert gateway.relay.is_on() is None
+    finally:
+        system.stop()

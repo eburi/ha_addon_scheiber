@@ -146,3 +146,19 @@ def test_lamp_frames_are_described():
     assert entry["is_known"] is True
     assert entry["known_kind"] == "lamp"
     assert entry["known_messages"][1] == "page 0 button 10 lit"
+
+
+def test_remote_frame_seen_first_is_not_decoded_as_a_state():
+    inspector = CanInspector(FakeRuntimeController())
+    inspector.start()
+    inspector._handle_message(
+        can.Message(
+            arbitration_id=0x02160688, is_remote_frame=True, is_extended_id=True
+        )
+    )
+    entry = inspector.snapshot()["entries"][0]
+    assert entry["remote_count"] == 1
+    assert not any("S1" in message for message in entry["known_messages"])
+    assert "remote frame only" in entry["known_messages"][-1]
+    detail = inspector.detail(0x02160688)
+    assert "remote frame only" in detail["known_messages"][-1]

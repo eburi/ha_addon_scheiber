@@ -14,6 +14,7 @@ is running. It never sends anything, and nothing in this add-on may send on
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -57,6 +58,8 @@ class NmeaRelayStatus:
         self._last_relay_at: Optional[float] = None
         self._last_heartbeat_at: Optional[float] = None
         self._first_heard_at: Optional[float] = None
+        # Frames arrive on the CAN thread, the timeout tick on a timer thread.
+        self._lock = threading.RLock()
         self._observers: List[Callable[[Optional[bool]], None]] = []
 
     def is_on(self) -> Optional[bool]:
@@ -72,19 +75,31 @@ class NmeaRelayStatus:
             self._observers.remove(callback)
 
     def note_relay_frame(self, now: float) -> None:
+        with self._lock:
+            self._note_relay_frame_locked(now)
+
+    def _note_relay_frame_locked(self, now: float) -> None:
         if self._first_heard_at is None:
             self._first_heard_at = now
         self._last_relay_at = now
         self._set_state(True)
 
     def note_heartbeat(self, now: float) -> None:
+        with self._lock:
+            self._note_heartbeat_locked(now)
+
+    def _note_heartbeat_locked(self, now: float) -> None:
         if self._first_heard_at is None:
             self._first_heard_at = now
         self._last_heartbeat_at = now
-        self.check(now)
+        self._check_locked(now)
 
     def check(self, now: float) -> None:
         """Re-evaluate the relay's state against the clock."""
+        with self._lock:
+            self._check_locked(now)
+
+    def _check_locked(self, now: float) -> None:
         if self._first_heard_at is None:
             return
         if (

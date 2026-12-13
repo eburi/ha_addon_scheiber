@@ -140,7 +140,12 @@ class AirSwitchDiscoveryService:
         other presses switched it off.
         """
         echo = decode_echo_frame(msg)
-        if echo is None or echo["source"] != "air_switch" or not echo["route_slug"]:
+        if (
+            echo is None
+            or echo["source"] != "air_switch"
+            or echo["module_key"] != "bloc9"
+            or not echo["route_slug"]
+        ):
             return
         with self._lock:
             if not self._state.get("running", False):

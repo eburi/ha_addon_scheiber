@@ -234,7 +234,6 @@ class SourceSelectorDevice(ScheiberCanDevice):
         """Process an incoming CAN message by checking all configured sensors."""
         if msg.arbitration_id == self.heartbeat_id:
             self.configuration_signature.process_heartbeat(msg)
-            return
         for sensor in self._sensors:
             sensor.process_message(msg)
         if self._generator is not None:
