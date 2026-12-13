@@ -851,6 +851,7 @@ log_level: "info"             # Logging level: debug/info/warning/error
 data_dir: "/data"             # Directory for persistent state storage
 web_ui_enabled: true          # false = skip the setup UI process and run the bridge only
 mcp_server_enabled: false     # temporary-use MCP endpoint for AI-assisted config editing and CAN inspection
+poll_state_on_start: true     # read each Bloc9's and SourceSelector's state by remote frame at start-up
 ```
 
 **Important Notes:**
@@ -859,6 +860,7 @@ mcp_server_enabled: false     # temporary-use MCP endpoint for AI-assisted confi
 - `web_ui_enabled: true` starts the setup UI on `0.0.0.0:8099` inside the add-on so Home Assistant ingress can reach it
 - `web_ui_enabled: false` disables the setup UI server entirely; the add-on runs only the CAN-to-MQTT bridge
 - `mcp_server_enabled: true` exposes config editing plus live CAN inspection through the setup UI runtime; it has effect only while `web_ui_enabled: true`
+- `poll_state_on_start: true` sends one remote frame per status family (Bloc9 `0x0216`/`0x0218`/`0x021A`/`0x0204`, SourceSelector `0x0204`/`0x0206`/`0x0214`/`0x0216`/`0x0240`/`0x0244`), 50 ms apart, once the bus is up; the answers correct the persisted state. Never in read-only mode; the allowlist in `scheiber/src/scheiber/send_policy.py` is the only place that permits a remote frame, and it never permits the gateway's `0x096C`
 - State cache files stored at `{data_dir}/state_cache/bloc9_{device_id}.json`
 
 ### Device Protocol Configuration

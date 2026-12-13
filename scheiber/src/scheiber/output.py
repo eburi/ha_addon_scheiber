@@ -386,7 +386,7 @@ class Output:
             f"switch has been observed to clear it."
         )
 
-    def check_stale_recovery(self, now: Optional[float] = None) -> None:
+    def check_stale_recovery(self, now: Optional[float] = None) -> bool:
         """
         Clear a stale report once the output has been quiet long enough.
 
@@ -396,19 +396,22 @@ class Output:
 
         Args:
             now: Monotonic timestamp, injectable for tests
+
+        Returns:
+            True when this call cleared the stale report
         """
         if not self._stale:
-            return
+            return False
 
         if now is None:
             now = time.monotonic()
 
         if self._stale_last_seen is None:
-            return
+            return False
 
         quiet_for = now - self._stale_last_seen
         if quiet_for < self.STALE_RECOVERY_SECONDS:
-            return
+            return False
 
         self._stale = False
         self._stale_observations.clear()
@@ -418,6 +421,7 @@ class Output:
             f"{self._route_slug()} RECOVERED: no stale brightness setpoint for "
             f"{quiet_for:.0f}s."
         )
+        return True
 
     def is_stale(self) -> bool:
         """Return True while this output is reporting a stale brightness setpoint."""

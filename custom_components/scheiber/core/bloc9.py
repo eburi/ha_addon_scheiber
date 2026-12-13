@@ -208,6 +208,8 @@ class Bloc9Device(ScheiberCanDevice):
                 )
                 self.pulses.append(pulse)
 
+        self._stale_recovery_observers: List = []
+
         # Diagnostics every Bloc9 reports without configuration
         label = f"Bloc9 {self.route_slug}"
         self.supply_voltage = supply_voltage_value("bloc9", self.route_slug, label)
@@ -321,11 +323,25 @@ class Bloc9Device(ScheiberCanDevice):
 
     def _check_stale_recovery(self) -> None:
         """Expire stale-setpoint reports on all outputs of this device."""
+        recovered = False
         for output in (*self.lights, *self.switches, *self.pulses):
             try:
-                output.check_stale_recovery()
+                recovered = output.check_stale_recovery() or recovered
             except Exception as e:  # pragma: no cover - defensive
                 self.logger.error(f"Stale recovery check failed for {output}: {e}")
+        if recovered:
+            # A recovered output goes silent: its real state is not known
+            # until the module is asked again.
+            for callback in list(self._stale_recovery_observers):
+                try:
+                    callback(self)
+                except Exception as e:
+                    self.logger.error(f"Error in stale recovery observer: {e}")
+
+    def subscribe_stale_recovery(self, callback) -> None:
+        """Call callback(device) when an output of this device leaves stale."""
+        if callback not in self._stale_recovery_observers:
+            self._stale_recovery_observers.append(callback)
 
     def _check_load_release(self) -> None:
         """Release sensed loads whose load bit has stayed clear."""

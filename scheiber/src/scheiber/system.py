@@ -22,6 +22,7 @@ from .frames import (
     decode_display_alarm,
     describe_frame,
 )
+from .state_poll import StatePoller
 
 
 class ScheiberSystem:
@@ -42,6 +43,7 @@ class ScheiberSystem:
         devices: List[ScheiberCanDevice],
         state_file: Optional[str] = None,
         logger: Optional[logging.Logger] = None,
+        poll_state_on_start: bool = False,
     ):
         """
         Initialize Scheiber system.
@@ -51,11 +53,15 @@ class ScheiberSystem:
             devices: List of device instances
             state_file: Optional path to state persistence file
             logger: Optional logger
+            poll_state_on_start: Poll each Bloc9 and source selector by
+                remote frame once the bus is up (never in read-only mode)
         """
         self.can_bus = can_bus
         self.devices = devices
         self.state_file = state_file
         self.logger = logger or logging.getLogger(__name__)
+        self.poll_state_on_start = poll_state_on_start
+        self._state_poller: Optional[StatePoller] = None
 
         # Build device lookup: (device_type, device_id, segment_id) -> device
         self._device_map: Dict[Tuple[str, int, int], ScheiberCanDevice] = {}
@@ -170,6 +176,9 @@ class ScheiberSystem:
         # Start CAN bus listening
         self.can_bus.start_listening(self._on_can_message)
 
+        # Persisted state is already loaded; the poll corrects it.
+        self._start_state_poll()
+
         # Start periodic state saving
         if self.state_file:
             self._schedule_state_save()
@@ -180,6 +189,26 @@ class ScheiberSystem:
 
         self.logger.info(f"Scheiber system started with {len(self.devices)} devices")
 
+    def _start_state_poll(self) -> None:
+        """Poll configured modules once; again when an output leaves stale."""
+        if not self.poll_state_on_start:
+            return
+        if self.can_bus.read_only:
+            self.logger.info("State poll at start-up skipped: read-only mode")
+            return
+        self._state_poller = StatePoller(
+            self.can_bus, logger=self.logger.getChild("state_poll")
+        )
+        for device in self.devices:
+            subscribe = getattr(device, "subscribe_stale_recovery", None)
+            if subscribe is not None:
+                subscribe(self._on_stale_recovered)
+        self._state_poller.start(self.devices)
+
+    def _on_stale_recovered(self, device: ScheiberCanDevice) -> None:
+        if self._state_poller is not None:
+            self._state_poller.request(device, reason="output recovered from stale")
+
     def stop(self) -> None:
         """Stop CAN message processing."""
         self._running = False
@@ -187,6 +216,10 @@ class ScheiberSystem:
         if self._timeout_timer:
             self._timeout_timer.cancel()
             self._timeout_timer = None
+
+        if self._state_poller is not None:
+            self._state_poller.stop()
+            self._state_poller = None
 
         # Cancel state save timer
         if self._state_timer:

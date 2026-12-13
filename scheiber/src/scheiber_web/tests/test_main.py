@@ -139,3 +139,26 @@ def test_build_settings_leaves_interactions_log_unset_without_data_dir():
     assert settings.state_file is None
     assert settings.interactions_log_file is None
     assert settings.air_switch_discovery_state_file is None
+
+
+def test_poll_state_on_start_defaults_on_and_can_be_switched_off():
+    parser = web_main.build_parser()
+    base = ["--can-interface", "can1", "--mqtt-host", "localhost"]
+    assert web_main.build_settings(parser.parse_args(base)).poll_state_on_start
+    off = parser.parse_args(base + ["--no-poll-state-on-start"])
+    assert web_main.build_settings(off).poll_state_on_start is False
+
+
+def test_poll_option_is_aligned_with_config_yaml_and_run_sh():
+    from pathlib import Path
+
+    import yaml
+
+    addon = Path(__file__).resolve().parents[3]
+    manifest = yaml.safe_load((addon / "config.yaml").read_text())
+    assert manifest["options"]["poll_state_on_start"] is True
+    assert manifest["schema"]["poll_state_on_start"] == "bool?"
+    run_sh = (addon / "run.sh").read_text()
+    assert "bashio::config 'poll_state_on_start' 'true'" in run_sh
+    assert run_sh.count('"${POLL_STATE_ARG}"') == 2
+    assert "--no-poll-state-on-start" in run_sh

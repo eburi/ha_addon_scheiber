@@ -36,6 +36,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Logging level",
     )
     parser.add_argument("--read-only", action="store_true", help="Read-only mode")
+    parser.add_argument(
+        "--poll-state-on-start",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Read module state by remote frame at start-up (never in read-only mode)",
+    )
     parser.add_argument("--host", default="0.0.0.0", help="Web server host")
     parser.add_argument("--port", type=int, default=8099, help="Web server port")
     parser.add_argument(
@@ -78,6 +84,7 @@ def build_settings(args: argparse.Namespace) -> RuntimeSettings:
         air_switch_discovery_state_file=air_switch_discovery_state_file,
         log_level=args.log_level,
         read_only=args.read_only,
+        poll_state_on_start=args.poll_state_on_start,
         host=args.host,
         port=args.port,
         web_ui_enabled=not args.disable_web_ui,

@@ -1,6 +1,6 @@
 name: Scheiber
 slug: scheiber
-version: "7.6.0"
+version: "7.7.0"
 description: >
   Scheiber CAN-to-MQTT bridge for Home Assistant with MQTT discovery,
   ingress setup, and optional live Bloc9 configuration tooling.
@@ -38,6 +38,7 @@ options:
   config_file: /config/scheiber-config.yaml
   web_ui_enabled: true
   mcp_server_enabled: false
+  poll_state_on_start: true
 
 schema:
   can_interface: str
@@ -51,3 +52,4 @@ schema:
   config_file: str?
   web_ui_enabled: bool
   mcp_server_enabled: bool
+  poll_state_on_start: bool?

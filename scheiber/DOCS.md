@@ -49,6 +49,7 @@ Home Assistant for:
 | `config_file` | Scheiber entity configuration file path | `/config/scheiber-config.yaml` |
 | `web_ui_enabled` | Enable the ingress setup UI | `true` |
 | `mcp_server_enabled` | Enable MCP access for AI-assisted setup and CAN inspection | `false` |
+| `poll_state_on_start` | Read each configured Bloc9's and SourceSelector's state by remote frame when the add-on starts (see "State at start-up") | `true` |
 
 ## Example `scheiber-config.yaml`
 
@@ -98,6 +99,14 @@ A Bloc9 reports, next to the on/off state of an output, whether load current flo
 - For lights the sensor has device class `power` and is disabled by default.
 
 The load is a yes/no signal with a threshold inside the Bloc9, not a current measurement. Small consumers stay below the threshold. The sensor turns ON at once and OFF two to three seconds after the load is gone, so a signal that flickers at the threshold counts as one run. After an add-on restart it reads OFF until the Bloc9 sends its next status frame.
+
+### State at start-up
+
+A Bloc9 sends an output's status only when it changes. Without help, every output and load sensor would show its persisted state (or OFF) after a restart until it next changes.
+
+With `poll_state_on_start: true` (the default) the add-on first shows the persisted state as before, then asks each configured Bloc9 and SourceSelector for its current status, the way the Scheiber service tool does when it opens a device page: one remote frame per status, 4 per Bloc9 and 6 per SourceSelector, 50 ms apart. The answers arrive within milliseconds and correct the persisted state, so within about a second per four modules the lights, switches and load sensors in Home Assistant show what the boat really does. An output that was switched by hand while the add-on was down shows its real state at once. The same poll runs again after the setup UI applies a changed configuration, and for one Bloc9 when one of its outputs recovers from a stale report.
+
+The poll changes nothing on the modules; it is a request to report. It is never sent in read-only mode. Only the identifiers in `scheiber/src/scheiber/send_policy.py` can be polled, and the gateway's `0x096C` (which stops its relay to NMEA 2000) can never be. Set the option to `false` to keep the add-on from sending anything but your commands.
 
 ### AirSwitch buttons
 

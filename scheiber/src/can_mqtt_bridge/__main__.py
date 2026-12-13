@@ -55,6 +55,15 @@ def main():
     parser.add_argument(
         "--read-only", action="store_true", help="Read-only mode (no CAN commands sent)"
     )
+    parser.add_argument(
+        "--poll-state-on-start",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Read each Bloc9's and source selector's state by remote frame once "
+            "the bus is up (default: on; never in read-only mode)"
+        ),
+    )
 
     args = parser.parse_args()
 
@@ -88,6 +97,7 @@ def main():
             state_file=state_file,
             log_level=args.log_level,
             read_only=args.read_only,
+            poll_state_on_start=args.poll_state_on_start,
         )
     except Exception as e:
         logger.error(f"Failed to create bridge: {e}")
