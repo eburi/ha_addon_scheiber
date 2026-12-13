@@ -3,23 +3,23 @@
 Recorded 2026-12-13, against add-on 7.5.0. The knowledge itself is in
 [`docs/protocol/scheiber-bus.md`](../docs/protocol/scheiber-bus.md); the
 capture excerpts that show each point are in
-[`candump_data/patterns/`](../candump_data/patterns/README.md). Nothing here
+[`docs/protocol/captures/`](../docs/protocol/captures/README.md). Nothing here
 is planned work; each item says what it would take and what it would risk.
 
 ## Reading more, sending nothing
 
 | What | Where it shows | What it would give |
 |---|---|---|
-| **Lamp frames `0402`** | `airswitch-press-echo-lamp.log`, `keypad-pump-toggle-load.log` | Which button's function went on or off, about 40 ms before the status frame. A second source for the state, and the way to know which keypad or display button belongs to an output without a configuration |
+| **Lamp frames `0402`** | `airswitch-press-echo-lamp.txt`, `keypad-pump-toggle-load.txt` | Which button's function went on or off, about 40 ms before the status frame. A second source for the state, and the way to know which keypad or display button belongs to an output without a configuration |
 | **Echo only on switch-on** | same | The web UI records `0402`/`0408` as unconfirmed companion traffic. An echo names the module that reacted — but only when the press switched an output *on*: half of the presses of a discovery session are silent by design, not unbound |
-| **Press versus release, and the hold** | `airswitch-hold-dims.log` | An AirSwitch binding acts on the release and a hold of more than about 0.6 s dims. An automation on the press event fires before the light changes, and fires for a hold that did not toggle |
-| **State bits 2 and 6, modes `02`/`03`** | `bloc9-learn-session.log` | A blinking output in a learn session reports modes `03` and `02` with state bits 0, 3 and 6 set, every 0.6 s. These are neither on nor dimmed; a reader should hold its last state through them |
+| **Press versus release, and the hold** | `airswitch-hold-dims.txt` | An AirSwitch binding acts on the release and a hold of more than about 0.6 s dims. An automation on the press event fires before the light changes, and fires for a hold that did not toggle |
+| **State bits 2 and 6, modes `02`/`03`** | `bloc9-learn-session.txt` | A blinking output in a learn session reports modes `03` and `02` with state bits 0, 3 and 6 set, every 0.6 s. These are neither on nor dimmed; a reader should hold its last state through them |
 | **Kind bit 4 — on after start** | `docs/protocol`, section 6 | The add-on starts from its persisted state. An output of this kind comes on by itself after every power loss and an output without it comes back off, so after a blackout the persisted state is wrong in a way the kind byte predicts |
 | **Bloc 9 supply voltage `0204`** | — | A per-module supply reading in 0.1 V. Its drift away from the battery voltage preceded two collapses of the whole bus by hours |
-| **Heartbeat bytes 2–4** | `bloc9-config-read-write.log`, `bloc9-learn-session.log` | They change when a module's configuration changes: a "this module was reconfigured" event for free |
-| **Display alarm `0012`** | `display-alarm-0012.log` | The display's own tank and bilge alarms, as events |
-| **Clock `0008`** | `can-sd-bridge-swap.log` | The bus clock (it is somebody's wall clock, not UTC) |
-| **Gateway relay streams `0E6x`** | `gateway-service-poll-stops-relay.log` | Tools filter them as noise. They say what the gateway is sending to NMEA 2000 — and their absence says it has stopped |
+| **Heartbeat bytes 2–4** | `bloc9-config-read-write.txt`, `bloc9-learn-session.txt` | They change when a module's configuration changes: a "this module was reconfigured" event for free |
+| **Display alarm `0012`** | `display-alarm-0012.txt` | The display's own tank and bilge alarms, as events |
+| **Clock `0008`** | `can-sd-bridge-swap.txt` | The bus clock (it is somebody's wall clock, not UTC) |
+| **Gateway relay streams `0E6x`** | `gateway-service-poll-stops-relay.txt` | Tools filter them as noise. They say what the gateway is sending to NMEA 2000 — and their absence says it has stopped |
 
 ## Reading by asking (remote frames)
 
@@ -46,7 +46,7 @@ nothing (every repeated read in five weeks was identical). From the image:
 - **the kind byte** per output.
 
 It would make set-up a read instead of a guided session. It needs an ISO-TP
-reassembler (`bloc9-config-read-write.log` is the test), about 170 frames per
+reassembler (`bloc9-config-read-write.txt` is the test), about 170 frames per
 module, and a decision that the add-on may speak to modules as the display
 node does (requester `04 1C 00`). Not known: whether a read while the
 display itself has a device page open collides.

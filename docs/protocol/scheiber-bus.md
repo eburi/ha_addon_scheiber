@@ -9,7 +9,7 @@ reconfigured the system. Nothing here comes from Scheiber documentation.
 
 Every statement is tagged **[M]** measured on the wire or **[H]** hypothesis.
 Small capture excerpts that show each mechanism are in
-[`candump_data/patterns/`](../../candump_data/patterns/README.md). What the
+[`captures/`](captures/README.md). What the
 add-on does not use yet is listed in
 [`plan/protocol-knowledge-gaps.md`](../../plan/protocol-knowledge-gaps.md).
 

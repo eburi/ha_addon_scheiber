@@ -36,7 +36,7 @@ Key areas:
 - `Switch` handles binary output state.
 - `Matcher` uses `(arbitration_id & mask) == (pattern & mask)`.
 
-The bus as a whole — every known frame family, the module images, bindings and what must never be sent — is in `docs/protocol/scheiber-bus.md`, with capture excerpts per mechanism in `candump_data/patterns/`.
+The bus as a whole — every known frame family, the module images, bindings and what must never be sent — is in `docs/protocol/scheiber-bus.md`, with capture excerpts per mechanism in `docs/protocol/captures/`.
 
 Important Bloc9 protocol details:
 
