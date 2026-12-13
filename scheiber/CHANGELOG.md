@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.7.0] - 2026-12-13
+
+The first frames this add-on sends besides your commands: requests to report.
+
+### Added
+- State at start-up. Once the bus is up the add-on asks each configured Bloc9 (`0x0216`, `0x0218`, `0x021A`, `0x0204`) and SourceSelector (`0x0204`, `0x0206`, `0x0214`, `0x0216`, `0x0240`, `0x0244`) for its current frame by remote frame, as the Scheiber tool does when it opens a device page, one frame every 50 ms from a background thread. The answers take the normal decode path, so outputs, load sensors and measurements show the boat's real state within about a second instead of OFF or the persisted state until the next change. Persisted state is still loaded first. A Bloc9 is polled once more when one of its outputs recovers from a stale report. The poll also runs when the setup UI applies a configuration (the bridge restarts)
+- Add-on option `poll_state_on_start` (default `true`), CLI `--poll-state-on-start` / `--no-poll-state-on-start` for `can_mqtt_bridge` and `scheiber_web`
+- `ScheiberCanBus.send_remote_frame()`, the only code that builds a remote frame. It is refused in `read_only` mode and for every identifier off the allowlist in `scheiber/src/scheiber/send_policy.py`; the gateway's `0x096C`, which stops its relay to NMEA 2000, can never be built or sent
+
+### Changed
+- `ScheiberCanBus.send_message()` refuses data frames of the families that change an installation (learn session `0x000A`/`0x000C`/`0x040A`/`0x0410`, source selection `0x0242`, CAN/CAN-SD command `0x0802`, `0x096C`), in every mode. The add-on never sent any of them; this makes it impossible
+- The native integration's `core/` copy carries the bus wrapper and the poller; the integration itself does not poll (`ScheiberSystem` defaults to no poll)
+
 ## [7.6.0] - 2026-12-13
 
 Hear more of the bus; nothing new is sent. Every decoder is tested against the capture excerpts in `docs/protocol/captures/`.

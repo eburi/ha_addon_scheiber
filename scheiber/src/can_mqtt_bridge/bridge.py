@@ -55,6 +55,7 @@ class MQTTBridge:
         state_file: Optional[str] = None,
         log_level: str = "info",
         read_only: bool = False,
+        poll_state_on_start: bool = False,
     ):
         """
         Initialize MQTT Bridge.
@@ -70,6 +71,7 @@ class MQTTBridge:
             state_file: Path to state persistence file
             log_level: Logging level
             read_only: Read-only mode (no CAN commands)
+            poll_state_on_start: Read module state by remote frame at start-up
         """
         self.logger = logging.getLogger(__name__)
         self.mqtt_topic_prefix = mqtt_topic_prefix
@@ -84,6 +86,7 @@ class MQTTBridge:
             state_file=state_file,
             log_level=log_level,
             read_only=read_only,
+            poll_state_on_start=poll_state_on_start,
         )
 
         # Create MQTT client

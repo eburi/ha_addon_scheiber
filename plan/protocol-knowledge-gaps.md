@@ -1,6 +1,6 @@
 # What is known about the bus and not used by the add-on
 
-Recorded 2026-12-13, against add-on 7.5.0; struck items are built (7.6.0). The knowledge itself is in
+Recorded 2026-12-13, against add-on 7.5.0; struck items are built (7.6.0, 7.7.0). The knowledge itself is in
 [`docs/protocol/scheiber-bus.md`](../docs/protocol/scheiber-bus.md); the
 capture excerpts that show each point are in
 [`docs/protocol/captures/`](../docs/protocol/captures/README.md). Nothing here
@@ -23,13 +23,15 @@ is planned work; each item says what it would take and what it would risk.
 
 ## Reading by asking (remote frames)
 
-- **Status at start-up.** A Bloc 9 answers a remote frame on `0216`, `0218`,
+- ~~**Status at start-up.**~~ *Built in 7.7.0: `poll_state_on_start`,
+  allowlist in `scheiber/src/scheiber/send_policy.py`.* A Bloc 9 answers a remote frame on `0216`, `0218`,
   `021A` (and `0204`) with the current frame. The add-on reads OFF for every
   output and every load sensor after a restart until something changes;
   three remote frames per module would settle it. This is what the
   Scheiber tool does when a device page opens, and nothing else happened on
   the bus when it did; `read_only` mode must still forbid it.
-- **Never `096C`.** One remote frame on the gateway's `096C` stops the relay
+- **Never `096C`.** *7.7.0: the allowlist cannot build it and a test proves
+  it.* One remote frame on the gateway's `096C` stops the relay
   to NMEA 2000 until a second poll or a power cycle. Any generic "poll every
   identifier" helper must exclude it.
 

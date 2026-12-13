@@ -57,6 +57,7 @@ class TestMQTTBridgeInit:
             state_file=None,
             log_level="info",
             read_only=False,
+            poll_state_on_start=False,
         )
 
         # Verify MQTT connection

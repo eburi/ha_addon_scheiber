@@ -16,6 +16,12 @@ DATA_DIR=$(bashio::config 'data_dir')
 CONFIG_FILE=$(bashio::config 'config_file')
 WEB_UI_ENABLED=$(bashio::config 'web_ui_enabled')
 MCP_SERVER_ENABLED=$(bashio::config 'mcp_server_enabled')
+# Absent in an options file from before 7.7.0: on by default.
+POLL_STATE_ON_START=$(bashio::config 'poll_state_on_start' 'true')
+POLL_STATE_ARG="--poll-state-on-start"
+if [ "${POLL_STATE_ON_START}" = "false" ]; then
+    POLL_STATE_ARG="--no-poll-state-on-start"
+fi
 
 bashio::log.info "---------------------------------------------------------------------------"
 bashio::log.info "Configuration Values:"
@@ -133,6 +139,7 @@ if [ "${WEB_UI_ENABLED}" = "true" ]; then
         --config "${CONFIG_FILE}"
         --data-dir "${DATA_DIR}"
         --port 8099
+        "${POLL_STATE_ARG}"
     )
     if [ "${MCP_SERVER_ENABLED}" = "true" ]; then
         CMD+=(--enable-mcp-server)
@@ -150,4 +157,5 @@ exec python3 -m can_mqtt_bridge \
      --mqtt-topic-prefix "${MQTT_TOPIC_PREFIX}" \
      --log-level "${LOG_LEVEL}" \
      --config "${CONFIG_FILE}" \
-     --data-dir "${DATA_DIR}"
+     --data-dir "${DATA_DIR}" \
+     "${POLL_STATE_ARG}"

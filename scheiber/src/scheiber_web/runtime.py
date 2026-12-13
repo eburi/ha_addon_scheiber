@@ -31,6 +31,7 @@ class RuntimeSettings:
     air_switch_discovery_state_file: Optional[str] = None
     log_level: str = "info"
     read_only: bool = False
+    poll_state_on_start: bool = True
     host: str = "0.0.0.0"
     port: int = 8099
     web_ui_enabled: bool = True
@@ -198,6 +199,7 @@ class BridgeRuntimeController:
                 "config_exists": config_exists,
                 "state_file": self.settings.state_file,
                 "read_only": self.settings.read_only,
+                "poll_state_on_start": self.settings.poll_state_on_start,
                 "web_ui_enabled": self.settings.web_ui_enabled,
                 "mcp_server_enabled": self.settings.mcp_server_enabled,
             }
@@ -223,4 +225,5 @@ class BridgeRuntimeController:
             state_file=self.settings.state_file,
             log_level=self.settings.log_level,
             read_only=self.settings.read_only,
+            poll_state_on_start=self.settings.poll_state_on_start,
         )

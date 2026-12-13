@@ -12,6 +12,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import can
 
+from .send_policy import check_pollable, check_sendable
+
 
 class ScheiberCanBus:
     """
@@ -69,7 +71,10 @@ class ScheiberCanBus:
 
         Raises:
             RuntimeError: If bus not initialized or in read-only mode
+            NeverSentError: For a family this add-on never sends
         """
+        check_sendable(arbitration_id)
+
         if self.read_only:
             self.logger.warning(
                 f"Cannot send message in read-only mode: 0x{arbitration_id:08X}"
@@ -88,6 +93,52 @@ class ScheiberCanBus:
         except Exception as e:
             self.logger.error(f"Failed to send CAN message: {e}")
             raise
+
+    def send_remote_frame(self, arbitration_id: int) -> bool:
+        """
+        Send a remote frame (a request for that identifier's frame).
+
+        The only place in the add-on that builds one. Refused in read-only
+        mode, and for any identifier the poll allowlist does not permit
+        (``scheiber.send_policy``); the gateway's ``096C`` is never sent.
+        The frame carries no data and a DLC of 0, as the Scheiber tool's.
+
+        Args:
+            arbitration_id: Identifier to poll
+
+        Returns:
+            True if sent, False if refused in read-only mode
+
+        Raises:
+            NotPollableError: If the identifier is not on the allowlist
+            RuntimeError: If the bus is not initialized
+        """
+        check_pollable(arbitration_id)
+
+        if self.read_only:
+            self.logger.warning(
+                f"Cannot send remote frame in read-only mode: 0x{arbitration_id:08X}"
+            )
+            return False
+
+        if not self.bus:
+            raise RuntimeError("CAN bus not initialized")
+
+        msg = can.Message(
+            arbitration_id=arbitration_id,
+            is_extended_id=True,
+            is_remote_frame=True,
+            dlc=0,
+        )
+        try:
+            self.bus.send(msg)
+            with self.stats_lock:
+                self.stats["messages_sent"] += 1
+            self.logger.debug(f"CAN TX remote frame: ID=0x{arbitration_id:08X}")
+        except Exception as e:
+            self.logger.error(f"Failed to send CAN remote frame: {e}")
+            raise
+        return True
 
     def start_listening(
         self, on_message_callback: Callable[[can.Message], None]

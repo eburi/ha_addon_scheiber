@@ -38,6 +38,7 @@ def create_scheiber_system(
     state_file: Optional[str] = None,
     log_level: str = "info",
     read_only: bool = False,
+    poll_state_on_start: bool = False,
 ) -> ScheiberSystem:
     """
     Factory method to create configured Scheiber system.
@@ -48,6 +49,8 @@ def create_scheiber_system(
         state_file: Path to state persistence file (optional)
         log_level: Logging level ('debug', 'info', 'warning', 'error')
         read_only: If True, no CAN messages will be sent
+        poll_state_on_start: If True, read each Bloc9's and source selector's
+            state by remote frame once the bus is up (ignored when read_only)
 
     Returns:
         Configured ScheiberSystem instance
@@ -96,6 +99,7 @@ def create_scheiber_system(
         devices=devices,
         state_file=state_file,
         logger=logging.getLogger("ScheiberSystem"),
+        poll_state_on_start=poll_state_on_start,
     )
 
     logger.info(
