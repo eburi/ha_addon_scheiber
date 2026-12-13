@@ -53,7 +53,7 @@ def build_proposals(
 
     def output_name(output: Optional[str]) -> str:
         if output is None:
-            return "?"
+            return f"Bloc9 {route} output ?"
         name = (configured_outputs.get(output) or {}).get("name") or ""
         return name or f"Bloc9 {route} {output.upper()}"
 
@@ -72,6 +72,7 @@ def build_proposals(
         )
 
     bindings: List[Dict[str, Any]] = []
+    proposed = set()
     for binding in decoded["bindings"]:
         entry = {
             **binding,
@@ -82,6 +83,17 @@ def build_proposals(
             index = binding["button"] & 0x7F
             identity = binding["surface_identity"]
             existing = _configured_air_switch_button(editor_config, identity, index)
+            if (identity, index) in proposed:
+                # The same button bound to another output: one entity covers it.
+                entry["proposal"] = {
+                    "type": "same_air_switch_button",
+                    "identity": identity,
+                    "button_index": index,
+                    "configured": True,
+                }
+                bindings.append(entry)
+                continue
+            proposed.add((identity, index))
             name = f"{entry['output_name']} switch"
             entry["proposal"] = {
                 "type": "air_switch_button",

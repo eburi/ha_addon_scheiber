@@ -161,3 +161,21 @@ def test_a_read_happens_only_from_the_runtime_action():
                 if name in {"Bloc9ConfigurationReader", "read_bloc9_configuration"}:
                     places.append(f"{path.relative_to(SRC_ROOT).as_posix()}")
     assert sorted(places) == ["scheiber_web/app.py", "scheiber_web/runtime.py"]
+
+
+def test_one_proposal_per_airswitch_button():
+    decoded = {
+        "outputs": [],
+        "bindings": [
+            {
+                "surface_kind": "air_switch",
+                "surface_identity": "54451F",
+                "button": 0x81,
+                "output": output,
+            }
+            for output in ("s1", "s2")
+        ],
+    }
+    proposals = build_proposals(10, 0, decoded, {"devices": []})
+    kinds = [b["proposal"]["type"] for b in proposals["bindings"]]
+    assert kinds == ["air_switch_button", "same_air_switch_button"]

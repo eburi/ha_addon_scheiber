@@ -945,7 +945,9 @@ function renderConfigurationRead(cardKey, device) {
       const proposal = binding.proposal;
       const accept = proposal && !proposal.configured
         ? `<button type="button" data-action="accept-air-switch-proposal" data-card-key="${escapeHtml(cardKey)}" data-binding-index="${index}" ${actionAttrs(`accept-proposal:${cardKey}:${index}`, false)}>Add AirSwitch button</button>`
-        : proposal ? `<span class="summary-chip positive">button configured</span>` : "";
+        : proposal?.type === "same_air_switch_button"
+          ? `<span class="summary-chip">same button as above</span>`
+          : proposal ? `<span class="summary-chip positive">button configured</span>` : "";
       return `<div class="summary-bar compact"><span class="summary-chip">${escapeHtml(binding.surface_label)} button ${escapeHtml(binding.button)} → ${escapeHtml(binding.verb)} ${escapeHtml(binding.output_name)} (on ${escapeHtml(binding.acts_on)})</span>${accept}</div>`;
     })
     .join("");
@@ -973,6 +975,8 @@ async function readBloc9Configuration(cardKey, busId, segmentId) {
     state.configurationReads[cardKey] = response.ok
       ? payload
       : { error: payload.error || "The configuration could not be read." };
+  } catch (error) {
+    state.configurationReads[cardKey] = { error: `The configuration could not be read: ${error}` };
   } finally {
     setBusy(actionKey, false);
   }

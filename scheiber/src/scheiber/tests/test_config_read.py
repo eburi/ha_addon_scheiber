@@ -217,13 +217,31 @@ class TestNoWrite:
             Bloc9ConfigurationReader(MagicMock(read_only=False)).read(10, identifier=1)
 
     def test_no_code_names_the_write_service(self):
-        # 0x2E appears in no source file of the device layer: no function can
-        # build a write.
-        for path in (SRC_ROOT / "scheiber").glob("*.py"):
-            tree = ast.parse(path.read_text())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and node.value == 0x2E:
-                    pytest.fail(f"{path.name}:{node.lineno} uses 0x2E")
+        # Neither 0x2E nor a "2E..." hex string appears in the device layer,
+        # the setup UI or the integration's copy: no function builds a write.
+        roots = [
+            SRC_ROOT / "scheiber",
+            SRC_ROOT / "scheiber_web",
+            REPO_ROOT / "custom_components" / "scheiber",
+        ]
+        hexdigits = set("0123456789ABCDEF")
+        for root in roots:
+            for path in root.rglob("*.py"):
+                if "tests" in path.parts:
+                    continue
+                tree = ast.parse(path.read_text())
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Constant):
+                        continue
+                    value = node.value
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        assert value != 0x2E, f"{path}:{node.lineno} uses 0x2E"
+                    if isinstance(value, bytes):
+                        assert value[:1] != bytes([0x2E]), f"{path}:{node.lineno}"
+                    if isinstance(value, str):
+                        text = value.upper()
+                        spells = text.startswith("2E") and set(text) <= hexdigits
+                        assert not spells, f"{path}:{node.lineno} spells a write"
 
 
 class ReplayBus:
@@ -362,3 +380,30 @@ class TestReader:
         with pytest.raises(ConfigurationReadError, match="did not answer"):
             reader.read(10)
         assert len(bus.sent) == 1
+
+
+def test_flow_control_wait_is_bounded():
+    bus = ReplayBus()
+    wait = can.Message(arbitration_id=0x000606D0, data=bytes.fromhex("310214"))
+    bus.module_flow_control = wait
+    original = bus._deliver
+
+    def deliver(msg):
+        original(msg)
+        if msg is wait:
+            for _ in range(10):
+                original(wait)
+
+    bus._deliver = deliver
+    with pytest.raises(ConfigurationReadError, match="wait"):
+        _reader(bus).read(10)
+    assert len(bus.sent) == 1
+
+
+def test_negative_answer_is_reported_as_refusal():
+    bus = ReplayBus()
+    bus.module_flow_control = can.Message(
+        arbitration_id=0x00041C00, data=bytes.fromhex("037F2231")
+    )
+    with pytest.raises(ConfigurationReadError, match="refused"):
+        _reader(bus).read(10)

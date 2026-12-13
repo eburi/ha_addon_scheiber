@@ -38,3 +38,11 @@ while a person has a device page open there, since both use the requester
 
 Release only if steps 1, 2 and 5 are clean and steps 3-4 at worst refuse or
 abort the add-on's read without affecting the display.
+
+## A blind spot to know
+
+If the display and the add-on ask the same Bloc 9 at the same instant, their
+first frames are byte-identical on the same identifier and the module sees
+one request; both then answer its flow control. The add-on catches the
+display's `30 05 14` only when it is not sent at the same instant as its own.
+Step 3 is where this would show: two `00061C00#300514` within a millisecond.

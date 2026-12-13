@@ -11,7 +11,8 @@ a person has a device page open there is not known. So the reader:
 - aborts as soon as a frame of another transfer appears (a request to any
   module, a flow control it did not send, an answer it did not ask for);
 - reads one module at a time, and only when called (never at start-up, never
-  on a timer: the callers are the setup UI's and the MCP server's actions).
+  on a timer: the one caller is the setup UI's action; the MCP server does
+  not offer it).
 """
 
 from __future__ import annotations
@@ -58,6 +59,8 @@ class Bloc9ConfigurationReader:
     FRAME_TIMEOUT = 1.0
     #: A whole image is 171 frames in about 5 s.
     TOTAL_TIMEOUT = 20.0
+    #: Flow control "wait" (31) answers accepted before giving up.
+    MAX_WAITS = 5
 
     def __init__(
         self,
@@ -158,16 +161,24 @@ class Bloc9ConfigurationReader:
         self, request_id: int, module_flow_control_id: int
     ) -> None:
         deadline = self._clock() + self.FLOW_CONTROL_TIMEOUT
+        waits = 0
         while True:
             msg = self._next(deadline)
             if msg is None:
                 raise ConfigurationReadError("the module did not answer the request")
             data = bytes(msg.data)
+            if msg.arbitration_id == ANSWER_ID and data[:2] == bytes([0x03, 0x7F]):
+                raise ConfigurationReadError(
+                    f"the module refused the read (negative answer {data.hex()})"
+                )
             if msg.arbitration_id != module_flow_control_id or not data:
                 raise self._collision(msg)
             if data[0] == (PCI_FLOW_CONTROL << 4):  # 30: continue
                 return
             if data[0] == (PCI_FLOW_CONTROL << 4) | 0x1:  # 31: wait
+                waits += 1
+                if waits > self.MAX_WAITS:
+                    raise ConfigurationReadError("the module kept asking to wait")
                 deadline = self._clock() + self.FLOW_CONTROL_TIMEOUT
                 continue
             raise ConfigurationReadError(f"module refused the request: {data.hex()}")

@@ -382,6 +382,12 @@ def create_app(
                 jsonify({"error": str(exc), "code": "configuration_read_failed"}),
                 409,
             )
+        except Exception as exc:  # the bus went away mid-read (a reload)
+            app.logger.error(f"Configuration read failed: {exc}")
+            return (
+                jsonify({"error": str(exc), "code": "configuration_read_failed"}),
+                409,
+            )
         editor_state = load_editor_state(settings.config_path)
         return jsonify(
             build_proposals(bus_id, segment_id, decoded, editor_state.get("config", {}))
