@@ -18,6 +18,8 @@ WEB_UI_ENABLED=$(bashio::config 'web_ui_enabled')
 MCP_SERVER_ENABLED=$(bashio::config 'mcp_server_enabled')
 # Absent in an options file from before 7.7.0: on by default.
 POLL_STATE_ON_START=$(bashio::config 'poll_state_on_start' 'true')
+# Off unless set: reading a module's configuration is opt-in (setup UI only).
+ALLOW_CONFIGURATION_READ=$(bashio::config 'allow_configuration_read' 'false')
 POLL_STATE_ARG="--poll-state-on-start"
 if [ "${POLL_STATE_ON_START}" = "false" ]; then
     POLL_STATE_ARG="--no-poll-state-on-start"
@@ -35,6 +37,7 @@ bashio::log.info "Configuration File: ${CONFIG_FILE}"
 bashio::log.info "Web UI enabled: ${WEB_UI_ENABLED}"
 bashio::log.info "MCP server enabled: ${MCP_SERVER_ENABLED}"
 bashio::log.info "Poll state on start: ${POLL_STATE_ON_START}"
+bashio::log.info "Allow configuration read: ${ALLOW_CONFIGURATION_READ}"
 
 if [ "${WEB_UI_ENABLED}" = "true" ] || [ "${MCP_SERVER_ENABLED}" = "true" ]; then
     bashio::log.info "Management server will bind to 0.0.0.0"
@@ -144,6 +147,9 @@ if [ "${WEB_UI_ENABLED}" = "true" ]; then
     )
     if [ "${MCP_SERVER_ENABLED}" = "true" ]; then
         CMD+=(--enable-mcp-server)
+    fi
+    if [ "${ALLOW_CONFIGURATION_READ}" = "true" ]; then
+        CMD+=(--allow-configuration-read)
     fi
     exec "${CMD[@]}"
 fi

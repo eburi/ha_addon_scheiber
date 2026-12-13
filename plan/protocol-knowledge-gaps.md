@@ -1,6 +1,6 @@
 # What is known about the bus and not used by the add-on
 
-Recorded 2026-12-13, against add-on 7.5.0; struck items are built (7.6.0, 7.7.0). The knowledge itself is in
+Recorded 2026-12-13, against add-on 7.5.0; struck items are built (7.6.0, 7.7.0, 7.8.0). The knowledge itself is in
 [`docs/protocol/scheiber-bus.md`](../docs/protocol/scheiber-bus.md); the
 capture excerpts that show each point are in
 [`docs/protocol/captures/`](../docs/protocol/captures/README.md). Nothing here
@@ -36,6 +36,11 @@ is planned work; each item says what it would take and what it would risk.
   identifier" helper must exclude it.
 
 ## Reading the configuration (ISO-TP)
+
+*Built in 7.8.0 behind `allow_configuration_read` (default off), on demand
+from the setup UI only, no write path; not released before a bench test
+(`plan/configuration-read-bench-test.md`). The kind byte is shown, not used
+to correct the persisted state after a blackout.*
 
 A read of identifier `0000` returns a module's whole image and changes
 nothing (every repeated read in five weeks was identical). From the image:

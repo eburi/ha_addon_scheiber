@@ -3,6 +3,8 @@ What this add-on may put on the bus besides its commands.
 
 - The one list of identifiers it may poll by remote frame (POLLABLE).
 - The frame families it never sends as data (NEVER_SENT_FAMILIES).
+- The four ISO-TP frames of a configuration read, and no other
+  (check_isotp_frame).
 
 A remote frame (RTR) asks a module for the frame with that identifier. A
 Bloc 9 and a source selector answer with the frame they would send on a
@@ -24,6 +26,8 @@ from .frames import (
     FAMILY_CAN_SD_COMMAND,
     FAMILY_ENGINE_STATE,
     FAMILY_GATEWAY_SERVICE_POLL,
+    FAMILY_ISOTP_DATA,
+    FAMILY_ISOTP_FLOW_CONTROL,
     FAMILY_LEARN_OPEN,
     FAMILY_LEARN_POLL,
     FAMILY_LEARN_SESSION,
@@ -99,6 +103,10 @@ class NeverSentError(ValueError):
 def check_sendable(arbitration_id: int) -> int:
     """Return the identifier if a data frame may carry it; raise if not."""
     family = (arbitration_id >> 16) & 0xFFFF
+    if family in (FAMILY_ISOTP_DATA, FAMILY_ISOTP_FLOW_CONTROL):
+        raise NeverSentError(
+            f"0x{arbitration_id:08X}: ISO-TP goes through send_isotp_frame() only"
+        )
     if family in NEVER_SENT_FAMILIES:
         raise NeverSentError(
             f"0x{arbitration_id:08X}: family 0x{family:04X} changes the "
@@ -157,3 +165,68 @@ def poll_identifiers(module_type: int, bus_id: int, segment_id: int = 0):
         build_poll_identifier(module_type, family, bus_id, segment_id)
         for family in POLLABLE.get(module_type, ())
     ]
+
+
+# ---------------------------------------------------------------------------
+# Reading a module's configuration (ISO-TP), and nothing else
+# ---------------------------------------------------------------------------
+
+#: The node the display reads modules as; the add-on reads as the same node.
+ISOTP_REQUESTER_LOW16 = 0x1C00
+
+#: Data identifiers a reader may ask for: the whole image and the
+#: function-code table at its end.
+READABLE_IDENTIFIERS: FrozenSet[int] = frozenset({0x0000, 0x0008})
+
+#: The one service the reader uses: UDS-style "read data by identifier".
+READ_SERVICE = 0x22
+
+#: Every payload the reader may ever send, and on which family. The request
+#: ``22 <id> 00 00 04 1C 00`` is eight bytes and so goes as a first frame and
+#: one consecutive frame; ``30 05 14`` is the reader's flow control. There is
+#: no other: a write (service 2E) cannot be expressed in this list.
+ISOTP_REQUEST_FIRST_FRAMES: Dict[int, bytes] = {
+    identifier: bytes(
+        [0x10, 0x08, READ_SERVICE, identifier >> 8, identifier & 0xFF, 0x00, 0x00, 0x04]
+    )
+    for identifier in sorted(READABLE_IDENTIFIERS)
+}
+ISOTP_REQUEST_CONSECUTIVE_FRAME = bytes([0x21, 0x1C, 0x00])
+ISOTP_READER_FLOW_CONTROL = bytes([0x30, 0x05, 0x14])
+
+
+class NotReadableError(ValueError):
+    """Raised for an ISO-TP frame the configuration reader may not send."""
+
+
+def check_isotp_frame(arbitration_id: int, data: bytes) -> None:
+    """
+    Accept only the reader's own frames; raise NotReadableError otherwise.
+
+    To a Bloc9 (``0004 06 <address>``): a read request's first frame for
+    identifier 0000 or 0008, or its consecutive frame. On ``00061C00``: the
+    reader's flow control. Anything else, a write first of all, is refused.
+    """
+    data = bytes(data)
+    family = (arbitration_id >> 16) & 0xFFFF
+    module_type = (arbitration_id >> 8) & 0xFF
+    if family == FAMILY_ISOTP_DATA and module_type == MODULE_TYPE_BLOC9:
+        if decode_route(arbitration_id) is None:
+            raise NotReadableError(f"0x{arbitration_id:08X}: no module address")
+        if data in ISOTP_REQUEST_FIRST_FRAMES.values():
+            return
+        if data == ISOTP_REQUEST_CONSECUTIVE_FRAME:
+            return
+        raise NotReadableError(
+            f"0x{arbitration_id:08X}#{data.hex()}: only a read (22) of 0000 or 0008"
+        )
+    if (
+        family == FAMILY_ISOTP_FLOW_CONTROL
+        and (arbitration_id & 0xFFFF) == ISOTP_REQUESTER_LOW16
+    ):
+        if data == ISOTP_READER_FLOW_CONTROL:
+            return
+        raise NotReadableError(f"0x{arbitration_id:08X}#{data.hex()}: not 30 05 14")
+    raise NotReadableError(
+        f"0x{arbitration_id:08X}: not a configuration read frame of this add-on"
+    )

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.8.0] - 2026-12-13
+
+Read a Bloc9's configuration on demand. **Needs a bench test on a boat before release** (see `plan/configuration-read-bench-test.md`).
+
+### Added
+- Setup UI: "Read this module's configuration" on a configured Bloc9's card, behind the new add-on option `allow_configuration_read` (default `false`, CLI `--allow-configuration-read` for `scheiber_web`). The add-on reads the module's 1194-byte image over ISO-TP as the Scheiber display does (`22 0000` to `0004<module>`, the answer on `00041C00`, flow control `30 05 14` on `00061C00`) and shows proposals: each binding (surface, button, verb, output, press or release), each output's kind and whether it comes on by itself after a power loss, and its function code. An AirSwitch binding not yet configured can be added with one click; nothing else is written
+- `scheiber.isotp` (reassembler), `scheiber.bloc9_image` (decoder), `scheiber.config_reader` (the reader), all tested against `bloc9-config-read-write.txt`: the reader sends exactly the frames the installer's tool sent, and the decoded image shows the function code `4003` the tool wrote into the fifth slot
+- `ScheiberCanBus.send_isotp_frame()`, which passes exactly four frames: the read request for identifier `0000` or `0008` (first and consecutive frame) and the reader's flow control. No function can build a write (service `2E`); a test asserts every other frame, the captured write included, is refused
+
+### Changed
+- `ScheiberCanBus.send_message()` refuses data frames on the ISO-TP families `0004`/`0006`: they go through `send_isotp_frame()` only
+- The reader refuses to start while another configuration transfer is on the bus and aborts when one appears during its read; it reads one module at a time and is refused in read-only mode
+
 ## [7.7.0] - 2026-12-13
 
 The first frames this add-on sends besides your commands: requests to report.

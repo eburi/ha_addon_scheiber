@@ -42,6 +42,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Read module state by remote frame at start-up (never in read-only mode)",
     )
+    parser.add_argument(
+        "--allow-configuration-read",
+        action="store_true",
+        help=(
+            "Allow the setup UI to read a Bloc9's configuration over ISO-TP when a "
+            "person asks (default: off; never in read-only mode)"
+        ),
+    )
     parser.add_argument("--host", default="0.0.0.0", help="Web server host")
     parser.add_argument("--port", type=int, default=8099, help="Web server port")
     parser.add_argument(
@@ -85,6 +93,7 @@ def build_settings(args: argparse.Namespace) -> RuntimeSettings:
         log_level=args.log_level,
         read_only=args.read_only,
         poll_state_on_start=args.poll_state_on_start,
+        allow_configuration_read=args.allow_configuration_read,
         host=args.host,
         port=args.port,
         web_ui_enabled=not args.disable_web_ui,

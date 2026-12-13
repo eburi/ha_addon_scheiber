@@ -194,6 +194,12 @@ node, `00041C00`). Payloads start with a UDS-style service byte:
 - write: `2E 00 00 00 00 04 1C 00` + image → single frame `6E 00 00 00`
   about six seconds later.
 - Flow control: modules answer `30 02 14`, the tool `30 05 14`.
+- The read request is eight bytes and so is sent as a first frame
+  `10 08 22 <id> 00 00 04` and, after the module's flow control, a
+  consecutive frame `21 1C 00`. The tool sends its flow control after the
+  answer's first frame and after every fifth consecutive frame (35 for a
+  whole image). The answer to `0008` (35 bytes) is `62 00 08 00` and image
+  bytes 1163–1193. **[M]**
 
 Image sizes: Bloc 9 1194 bytes, Bloc 7 625, source selector 353, gateway
 1024 (empty), keypad 1170. Repeated reads are identical; reading changes
