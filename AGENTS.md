@@ -36,6 +36,8 @@ Key areas:
 - `Switch` handles binary output state.
 - `Matcher` uses `(arbitration_id & mask) == (pattern & mask)`.
 
+The bus as a whole — every known frame family, the module images, bindings and what must never be sent — is in `docs/protocol/scheiber-bus.md`, with capture excerpts per mechanism in `candump_data/patterns/`.
+
 Important Bloc9 protocol details:
 
 - Command CAN ID: `0x02360600 | ((device_id << 3) | 0x80)`.
