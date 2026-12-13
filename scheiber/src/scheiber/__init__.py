@@ -14,6 +14,7 @@ from .bloc7 import Bloc7Device
 from .bloc9 import Bloc9Device
 from .can_bus import ScheiberCanBus
 from .config import load_runtime_config
+from .gateway import GatewayDevice
 from .matchers import Matcher
 from .source_selector import SourceSelectorDevice
 from .system import ScheiberSystem
@@ -27,6 +28,7 @@ __all__ = [
     "Bloc9Device",
     "SourceSelectorDevice",
     "AirSwitchDevice",
+    "GatewayDevice",
 ]
 
 
@@ -242,6 +244,19 @@ def _create_devices(
             logger.info(
                 f"Created AirSwitch device: identity={identity_hex}, "
                 f"{len(device.get_air_switch_buttons())} buttons"
+            )
+        elif device_type == "gateway":
+            device = GatewayDevice(
+                device_id=device_id,
+                can_bus=can_bus,
+                config=device_config,
+                segment_id=segment_id,
+                logger=logging.getLogger(f"Gateway.{device_route}"),
+            )
+            devices.append(device)
+            logger.info(
+                f"Created Gateway device: bus_id={device_id}, "
+                f"segment_id={segment_id} (NMEA 2000 relay status)"
             )
         else:
             logger.warning(f"Unknown device type: {device_type}")

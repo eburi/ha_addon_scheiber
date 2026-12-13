@@ -148,6 +148,28 @@ class ScheiberCanDevice(ABC):
         """
         return []
 
+    def get_diagnostic_sensors(self) -> List:
+        """
+        Return diagnostic readings every module of this type gives (if any).
+
+        These need no configuration: a module's supply voltage, its
+        configuration signature.
+
+        Returns:
+            List of DiagnosticValue objects (empty by default)
+        """
+        return []
+
+    def get_binary_sensors(self) -> List:
+        """
+        Return read-only on/off readings of this device (if any).
+
+        Returns:
+            List of objects with is_on(), subscribe() and an entity_id
+            (empty by default)
+        """
+        return []
+
     def get_air_switch_buttons(self) -> List:
         """
         Return list of wireless Air Switch buttons (if any).

@@ -11,6 +11,8 @@ CAN commands, since there is no way to command a battery-less transmitter.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import can
@@ -27,6 +29,22 @@ logger = logging.getLogger(__name__)
 # arbitration ID.
 AIR_SWITCH_MATCH_PATTERN = 0x04001A00
 AIR_SWITCH_MATCH_MASK = 0xFFFFFF00
+
+#: A contact held longer than this dims instead of toggling. A Bloc9 acts on
+#: an AirSwitch's release (168 of 169 presses); held 0.5-0.7 s it starts to
+#: ramp by itself instead, and in airswitch-hold-dims.txt the first ramp
+#: status follows the press by 0.585 s.
+HOLD_THRESHOLD_SECONDS = 0.6
+
+#: Event types of a button. ``press`` (the contact closing) is kept for
+#: existing automations; ``short_press`` comes on a release sooner than the
+#: hold threshold, which is when the Bloc9 toggles; ``long_press`` comes when
+#: the threshold passes with the contact still closed, which is when the
+#: Bloc9 starts to dim.
+EVENT_PRESS = "press"
+EVENT_SHORT_PRESS = "short_press"
+EVENT_LONG_PRESS = "long_press"
+EVENT_TYPES = (EVENT_PRESS, EVENT_SHORT_PRESS, EVENT_LONG_PRESS)
 
 
 class AirSwitchButton:
@@ -57,7 +75,13 @@ class AirSwitchButton:
         self.published = bool(published)
         self.device_name = device_name or f"AirSwitch {self.identity_hex}"
         self._pressed = False
+        self._pressed_at: Optional[float] = None
+        self._long_press_sent = False
+        self._hold_timer: Optional[threading.Timer] = None
+        self._lock = threading.Lock()
         self._observers: List[Callable[[Dict[str, Any]], None]] = []
+        self._clock: Callable[[], float] = time.monotonic
+        self._timer_factory: Callable[..., Any] = threading.Timer
 
     @property
     def key(self) -> Tuple[str, int]:
@@ -73,14 +97,63 @@ class AirSwitchButton:
             self._observers.remove(callback)
 
     def handle_observation(self, pressed: bool) -> None:
-        """Update internal press state and notify observers on a rising edge."""
-        rising_edge = pressed and not self._pressed
-        self._pressed = pressed
-        if not rising_edge:
-            return
+        """
+        Update the contact's state and notify observers.
+
+        The receiver repeats every frame on several identifiers, so only a
+        change of the contact counts: closing sends ``press`` and arms the
+        hold timer; opening before the threshold sends ``short_press``.
+        """
+        with self._lock:
+            if pressed == self._pressed:
+                return
+            self._pressed = pressed
+            now = self._clock()
+            if pressed:
+                self._pressed_at = now
+                self._long_press_sent = False
+                self._arm_hold_timer()
+                events = [EVENT_PRESS]
+            else:
+                self._cancel_hold_timer()
+                held = now - self._pressed_at if self._pressed_at is not None else 0
+                short = not self._long_press_sent and held < HOLD_THRESHOLD_SECONDS
+                self._pressed_at = None
+                events = [EVENT_SHORT_PRESS] if short else []
+        for event_type in events:
+            self._emit(event_type)
+
+    def check_hold(self) -> None:
+        """Send ``long_press`` once the contact has been closed long enough."""
+        with self._lock:
+            if (
+                not self._pressed
+                or self._long_press_sent
+                or self._pressed_at is None
+                # The timer fires at the threshold; allow for clock rounding.
+                or self._clock() - self._pressed_at < HOLD_THRESHOLD_SECONDS - 0.001
+            ):
+                return
+            self._long_press_sent = True
+        self._emit(EVENT_LONG_PRESS)
+
+    def _arm_hold_timer(self) -> None:
+        self._cancel_hold_timer()
+        timer = self._timer_factory(HOLD_THRESHOLD_SECONDS, self.check_hold)
+        if hasattr(timer, "daemon"):
+            timer.daemon = True
+        self._hold_timer = timer
+        timer.start()
+
+    def _cancel_hold_timer(self) -> None:
+        if self._hold_timer is not None:
+            self._hold_timer.cancel()
+            self._hold_timer = None
+
+    def _emit(self, event_type: str) -> None:
         for observer in self._observers:
             try:
-                observer({"event_type": "press"})
+                observer({"event_type": event_type})
             except Exception as exc:
                 logger.error(
                     f"Error in Air Switch button observer for {self.name}: {exc}"

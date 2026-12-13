@@ -723,3 +723,33 @@ def test_load_editor_state_returns_missing_for_absent_file(tmp_path):
 
     assert state["status"] == "missing"
     assert state["config"]["devices"] == []
+
+
+def test_gateway_device_round_trips_through_the_editor():
+    from scheiber.config import (
+        editor_to_runtime_config,
+        runtime_to_editor_config,
+        validate_editor_config,
+    )
+
+    runtime = {"devices": [{"type": "gateway", "bus_id": 0, "name": "N2K"}]}
+    normalized, _ = validate_editor_config(runtime_to_editor_config(runtime))
+    assert editor_to_runtime_config(normalized) == runtime
+
+
+def test_gateway_device_rejects_outputs_and_a_bus_id_beyond_15():
+    import pytest
+
+    from scheiber.config import ConfigValidationError, validate_editor_config
+
+    with pytest.raises(ConfigValidationError) as excinfo:
+        validate_editor_config(
+            {
+                "devices": [
+                    {"type": "gateway", "bus_id": 16},
+                    {"type": "gateway", "bus_id": 1, "sensors": []},
+                ]
+            }
+        )
+    codes = {error["code"] for error in excinfo.value.errors}
+    assert codes == {"invalid_bus_id_range", "unsupported_gateway_key"}

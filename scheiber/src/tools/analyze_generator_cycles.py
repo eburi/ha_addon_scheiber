@@ -4,7 +4,9 @@
 import re
 import sys
 
-rx = re.compile(r"\((\d+\.\d+)\) can1 (0[0-9A-F]{3})0B88#([0-9A-F]*)")
+# "#R" (a remote frame, no data) does not match: the payload must reach the
+# end of the line.
+rx = re.compile(r"\((\d+\.\d+)\) can1 (0[0-9A-F]{3})0B88#([0-9A-F]*)\s*$")
 events = []
 for f in sys.argv[1:]:
     for line in open(f):

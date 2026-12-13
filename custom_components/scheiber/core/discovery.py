@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import can
 
+from .candump import is_remote_frame
 from .output import Output
 from .protocol import (
     BLOC9_STATUS_PREFIX,
@@ -49,8 +50,11 @@ def classify_bloc9_message(msg: can.Message) -> Optional[Dict[str, Any]]:
     """
     Classify a raw CAN message as a potential Bloc9 observation.
 
-    Returns None for unrelated messages.
+    Returns None for unrelated messages and for remote frames, which ask for
+    a frame and carry no data.
     """
+    if is_remote_frame(msg):
+        return None
     address = decode_bloc9_address(msg.arbitration_id)
     if address is None:
         return None
@@ -98,8 +102,11 @@ def decode_output_sample(msg: can.Message, switch_nr: int) -> Dict[str, Any]:
     """Decode a single output sample from a Bloc9 state update message."""
     state, brightness = Output.get_state_from_can_message(msg, switch_nr)
     effective_brightness = 255 if state and brightness == 0 else brightness
+    frame = Output.decode_output_frame(msg, switch_nr)
     return {
         "state": state,
         "raw_brightness": brightness,
         "effective_brightness": effective_brightness,
+        # A learn session's blink: neither on nor dimmed.
+        "learn_blink": bool(frame and frame["learn_blink"]),
     }

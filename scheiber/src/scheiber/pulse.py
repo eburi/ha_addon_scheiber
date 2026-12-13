@@ -46,7 +46,10 @@ class PulseOutput(Output):
         """
         Track observed state changes for diagnostics without publishing HA state.
         """
-        state, _brightness = self.decode_and_track(msg)
+        decoded = self.decode_and_track(msg)
+        if decoded is None:
+            return
+        state, _brightness = decoded
         self._state = state
 
     def restore_from_state(self, state: Dict) -> None:

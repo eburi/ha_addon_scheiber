@@ -5,8 +5,9 @@ Air Switch buttons are incoming, stateless physical button presses (not
 commands sent from Home Assistant), so unlike `MQTTButton` (which exposes a
 Bloc9 pulse *output* as an HA `button` platform entity that HA can press),
 this uses Home Assistant's MQTT `event` platform: HA subscribes to a state
-topic carrying a JSON `{"event_type": "press"}` payload every time the
-physical button is pressed.
+topic carrying a JSON `{"event_type": ...}` payload: `press` when the
+contact closes, then `short_press` on a quick release or `long_press` once
+it is held past the threshold.
 """
 
 import json
@@ -14,13 +15,19 @@ import logging
 
 import paho.mqtt.client as mqtt
 
+from scheiber.air_switch import EVENT_TYPES as AIR_SWITCH_EVENT_TYPES
+
 from .discovery_name import format_discovery_name
 
 
 class MQTTAirSwitchButton:
     """Expose a wireless Air Switch button as a Home Assistant event entity."""
 
-    EVENT_TYPES = ["press"]
+    #: ``press`` fires when the contact closes (unchanged since 7.0);
+    #: ``short_press`` on a quick release, when a Bloc9 toggles; ``long_press``
+    #: when the contact stays closed past the hold threshold, when a Bloc9
+    #: dims instead.
+    EVENT_TYPES = list(AIR_SWITCH_EVENT_TYPES)
 
     def __init__(
         self,

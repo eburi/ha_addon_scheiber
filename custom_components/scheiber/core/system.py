@@ -15,6 +15,13 @@ import can
 
 from .base_device import ScheiberCanDevice
 from .can_bus import ScheiberCanBus
+from .candump import is_remote_frame
+from .frames import (
+    FAMILY_DISPLAY_ALARM,
+    classify_frame,
+    decode_display_alarm,
+    describe_frame,
+)
 
 
 class ScheiberSystem:
@@ -68,6 +75,16 @@ class ScheiberSystem:
 
         # Track unknown arbitration IDs (log once)
         self._unknown_ids = set()
+        # Known frame families no configured device handles (log once, debug)
+        self._known_unhandled_ids = set()
+        # Remote frames seen (log once, debug)
+        self._remote_ids = set()
+
+        # Devices with time-based checks (the gateway's relay timeout)
+        self._timed_devices = [
+            device for device in devices if hasattr(device, "check_timeouts")
+        ]
+        self._last_timeout_check: Optional[float] = None
 
         # Aggregate stale-output tracking (see get_stale_outputs)
         self._stale_observers: List[Callable[[bool], None]] = []
@@ -201,6 +218,24 @@ class ScheiberSystem:
 
         Routes message to matching device(s).
         """
+        self._check_timeouts()
+
+        if is_remote_frame(msg):
+            # A request for a frame, never data. Only a device that says so
+            # sees one: the gateway logs a service tool's 096C poll, which
+            # stops its relay.
+            for device, matcher in self._matchers:
+                if getattr(device, "handles_remote_frames", False) and matcher.matches(
+                    msg
+                ):
+                    device.process_message(msg)
+            if msg.arbitration_id not in self._remote_ids:
+                self._remote_ids.add(msg.arbitration_id)
+                self.logger.debug(
+                    f"Remote frame on the bus: {describe_frame(msg.arbitration_id)}"
+                )
+            return
+
         # Find matching device(s)
         matched = False
         for device, matcher in self._matchers:
@@ -214,19 +249,62 @@ class ScheiberSystem:
                         f"Error processing message in {device}: {e}", exc_info=True
                     )
 
-        # Log unknown arbitration IDs (once)
         if not matched:
-            if msg.arbitration_id not in self._unknown_ids:
-                self._unknown_ids.add(msg.arbitration_id)
-                self.logger.warning(
-                    f"Unknown CAN ID: 0x{msg.arbitration_id:08X} "
-                    f"Data: {msg.data.hex()}"
-                )
+            self._log_unmatched(msg)
 
         # Re-evaluate the system-wide stale aggregate. Detection happens on output
         # status frames and recovery on device heartbeats, so this is the one point
         # that observes both.
         self._evaluate_stale()
+
+    def _log_unmatched(self, msg: can.Message) -> None:
+        """Log a frame no configured device handled."""
+        if (msg.arbitration_id >> 16) == FAMILY_DISPLAY_ALARM:
+            alarm = decode_display_alarm(msg)
+            if alarm is not None:
+                # What the code stands for is a hypothesis: log, no entity.
+                self.logger.info(
+                    f"Display alarm code 0x{alarm['code']:04X} "
+                    f"{'raised' if alarm['raised'] else 'cleared'} "
+                    f"(data {alarm['data_hex']})"
+                )
+                return
+
+        if classify_frame(msg.arbitration_id) is not None:
+            # A family the reference knows, from a module nobody configured.
+            if msg.arbitration_id not in self._known_unhandled_ids:
+                self._known_unhandled_ids.add(msg.arbitration_id)
+                self.logger.debug(
+                    "Known frame, no configured device: "
+                    f"{describe_frame(msg.arbitration_id)} "
+                    f"Data: {msg.data.hex()}"
+                )
+            return
+
+        # Log unknown arbitration IDs (once)
+        if msg.arbitration_id not in self._unknown_ids:
+            self._unknown_ids.add(msg.arbitration_id)
+            self.logger.warning(
+                f"Unknown CAN ID: 0x{msg.arbitration_id:08X} " f"Data: {msg.data.hex()}"
+            )
+
+    def _check_timeouts(self, now: Optional[float] = None) -> None:
+        """Run the devices' time-based checks, at most once a second."""
+        if not self._timed_devices:
+            return
+        if now is None:
+            now = time.monotonic()
+        if (
+            self._last_timeout_check is not None
+            and now - self._last_timeout_check < 1.0
+        ):
+            return
+        self._last_timeout_check = now
+        for device in self._timed_devices:
+            try:
+                device.check_timeouts()
+            except Exception as e:  # pragma: no cover - defensive
+                self.logger.error(f"Timeout check failed for {device}: {e}")
 
     def get_stale_outputs(self) -> List[str]:
         """

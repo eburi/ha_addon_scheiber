@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from scheiber.frames import (
+    FAMILY_HEARTBEAT,
+    GATEWAY_RELAY_FAMILIES,
+    MODULE_TYPE_GATEWAY,
+    split_identifier,
+)
 from scheiber.protocol import classify_message_family, decode_route, format_route_slug
 
 FULL_MASK = 0xFFFFFFFF
@@ -206,6 +212,47 @@ def _source_selector_candidate(
     }
 
 
+def _gateway_candidates(entries: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Propose a CAN/NMEA 2000 gateway for every gateway heartbeat heard."""
+    candidates: List[Dict[str, Any]] = []
+    for arbitration_id, entry in sorted(entries.items()):
+        parts = split_identifier(arbitration_id)
+        if (
+            parts["family"] != FAMILY_HEARTBEAT
+            or parts["module_type"] != MODULE_TYPE_GATEWAY
+        ):
+            continue
+        route = decode_route(arbitration_id)
+        if route is None:
+            continue
+        address = arbitration_id & 0xFFFF
+        relay_ids = [(family << 16) | address for family in GATEWAY_RELAY_FAMILIES]
+        relay_seen = [f"0x{rid:08X}" for rid in relay_ids if rid in entries]
+        route_slug = format_route_slug(route["bus_id"], route["segment_id"])
+        candidates.append(
+            {
+                "candidate_key": f"gateway:{route_slug}",
+                "device_type": "gateway",
+                "bus_id": route["bus_id"],
+                "segment_id": route["segment_id"],
+                "route_slug": route_slug,
+                "title": f"CAN/NMEA 2000 gateway #{route_slug}",
+                "summary": (
+                    "Heard the gateway's heartbeat. Added to the configuration, it "
+                    "reports whether its relay to NMEA 2000 is running "
+                    f"(binary_sensor.scheiber_gateway_{route_slug}_nmea2000_relay) "
+                    "and its configuration signature. Observed only; nothing is "
+                    "sent to it."
+                ),
+                "arbitration_id": entry["arbitration_id"],
+                "arbitration_id_int": arbitration_id,
+                "last_data": entry.get("last_data", []),
+                "relay_streams_seen": relay_seen,
+            }
+        )
+    return candidates
+
+
 def build_bloc7_candidate_snapshot(
     inspector, *, start_if_needed: bool = True
 ) -> Dict[str, Any]:
@@ -354,6 +401,7 @@ def build_bloc7_candidate_snapshot(
         "total_messages": snapshot.get("total_messages", 0),
         "unique_ids": snapshot.get("unique_ids", 0),
         "candidates": candidates,
+        "module_candidates": _gateway_candidates(entries),
     }
 
 

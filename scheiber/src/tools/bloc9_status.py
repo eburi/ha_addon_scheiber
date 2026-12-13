@@ -245,6 +245,9 @@ class Bloc9StatusAnalyzer:
 
                 if msg is None:
                     continue
+                # A remote frame asks for a frame and carries no data: never decode it.
+                if msg.is_remote_frame:
+                    continue
 
                 arb = msg.arbitration_id
                 data = bytes(msg.data)

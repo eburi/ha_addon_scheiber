@@ -32,7 +32,7 @@ def test_publish_discovery_uses_event_platform_shape():
     assert topic == "homeassistant/event/bow_salon_top_left/config"
     assert config["name"] == "Top Left"
     assert config["unique_id"] == "scheiber_air_switch_52ab81_btn2"
-    assert config["event_types"] == ["press"]
+    assert config["event_types"] == ["press", "short_press", "long_press"]
     assert config["device_class"] == "button"
     assert config["state_topic"] == (
         "homeassistant/scheiber/air_switch/52ab81/btn2/state"

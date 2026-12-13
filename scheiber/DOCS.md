@@ -99,6 +99,37 @@ A Bloc9 reports, next to the on/off state of an output, whether load current flo
 
 The load is a yes/no signal with a threshold inside the Bloc9, not a current measurement. Small consumers stay below the threshold. The sensor turns ON at once and OFF two to three seconds after the load is gone, so a signal that flickers at the threshold counts as one run. After an add-on restart it reads OFF until the Bloc9 sends its next status frame.
 
+### AirSwitch buttons
+
+Each configured AirSwitch button is an `event` entity with three event types:
+
+- `press` when the contact closes, as before 7.6.0. It comes before any light changes, and also for a hold.
+- `short_press` when the contact opens again within 0.6 s. A Bloc9 toggles a bound output on the release, so this is the event that matches what the boat does.
+- `long_press` once the contact has been held for 0.6 s. A Bloc9 dims a bound light from that moment instead of toggling it.
+
+A hold gives `press` then `long_press` and no `short_press`.
+
+### Module diagnostics
+
+Without any configuration the add-on publishes, in the diagnostic category:
+
+- `sensor.scheiber_bloc9_<bus>_supply_voltage` for every configured Bloc9: the module's own supply voltage in 0.1 V steps, sent by the Bloc9 when it changes. On a healthy system it follows the battery; a supply that sags away from the battery voltage preceded two collapses of the whole bus by hours. It stays empty until the Bloc9 sends its first reading.
+- `sensor.scheiber_<type>_<bus>_configuration_signature` for every configured Bloc9, Bloc7, SourceSelector and gateway: bytes 1-4 of the module's heartbeat in hex. When bytes 2-4 change the add-on logs a warning that the module was reconfigured; in five weeks of captures they changed after an installer's tool wrote a module's configuration and at the end of a learn session, and at no other time.
+
+### CAN/NMEA 2000 gateway
+
+Add a device of type `gateway` (the setup UI proposes it when it hears the gateway's heartbeat) and the add-on publishes `binary_sensor.scheiber_gateway_<bus>_nmea2000_relay`, device class `running`:
+
+- ON while the gateway relays Scheiber's batteries, tanks and AC to NMEA 2000 (its `0x0E60`-`0x0E66` streams, once a second).
+- OFF when no relay frame has come for 5 s while the gateway's heartbeat goes on. A service tool that opens the gateway's page sends a poll that stops the relay until a second poll or a power cycle, and tank and battery readings vanish from NMEA 2000 meanwhile. The add-on logs a warning when it sees that poll.
+- Unavailable while the gateway is not heard at all.
+
+The AC stream alone has been seen missing for days while the others ran; the sensor stays ON as long as any stream arrives. The add-on sends nothing to the gateway.
+
+### Learn sessions
+
+While an installer teaches a button, the output being taught blinks (modes `02`/`03`). The add-on holds the output's last state and its load sensor through the blink instead of switching it every 0.6 s, and logs when the blink starts and ends.
+
 ## Safety notes
 
 - Start by exposing only non-critical outputs.

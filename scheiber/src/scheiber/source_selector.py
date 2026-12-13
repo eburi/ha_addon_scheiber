@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from .base_device import ScheiberCanDevice
 from .bloc7 import SENSOR_TYPES, SensorOutput, ValueConfig, create_sensor_output
+from .diagnostics import ConfigurationSignature
 from .generator import FREQUENCY_MAX_HZ, FREQUENCY_MIN_HZ, GeneratorControl
 from .matchers import Matcher
 from .protocol import (
@@ -14,6 +15,7 @@ from .protocol import (
     SOURCE_SELECTOR_SELECT_COMMAND_PREFIX,
     SOURCE_SELECTOR_SELECTION_CHANGING,
     SOURCE_SELECTOR_SELECTION_PREFIX,
+    SOURCE_SELECTOR_STATUS_PREFIX,
     build_address_byte,
 )
 
@@ -122,6 +124,13 @@ class SourceSelectorDevice(ScheiberCanDevice):
         address = build_address_byte(device_id, segment_id)
         self.selection_id = SOURCE_SELECTOR_SELECTION_PREFIX | address
         self.select_command_id = SOURCE_SELECTOR_SELECT_COMMAND_PREFIX | address
+        self.heartbeat_id = SOURCE_SELECTOR_STATUS_PREFIX | address
+        self.configuration_signature = ConfigurationSignature(
+            "source_selector",
+            self.route_slug,
+            f"SourceSelector {self.route_slug}",
+            logger=self.logger,
+        )
 
         for sensor_config in config.get("sensors", []) or []:
             sensor_type = sensor_config.get("sensor_type", "voltage")
@@ -188,6 +197,7 @@ class SourceSelectorDevice(ScheiberCanDevice):
                 Matcher(pattern=arbitration_id, mask=0xFFFFFFFF)
                 for arbitration_id in (self.selection_id, self.select_command_id)
             )
+        matchers.append(Matcher(pattern=self.heartbeat_id, mask=0xFFFFFFFF))
         return matchers
 
     def get_sensors(self) -> List[SensorOutput]:
@@ -198,6 +208,10 @@ class SourceSelectorDevice(ScheiberCanDevice):
         if self._shore is not None:
             sensors.extend(self._shore.get_sensors())
         return sensors
+
+    def get_diagnostic_sensors(self) -> List:
+        """Return the configuration signature."""
+        return [self.configuration_signature]
 
     def get_generators(self) -> List[GeneratorControl]:
         """Return the generator control when this node drives a generator."""
@@ -218,6 +232,9 @@ class SourceSelectorDevice(ScheiberCanDevice):
 
     def process_message(self, msg: Any):
         """Process an incoming CAN message by checking all configured sensors."""
+        if msg.arbitration_id == self.heartbeat_id:
+            self.configuration_signature.process_heartbeat(msg)
+            return
         for sensor in self._sensors:
             sensor.process_message(msg)
         if self._generator is not None:

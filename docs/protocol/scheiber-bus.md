@@ -71,7 +71,9 @@ Eight bytes, two halves of four: `<level> 00 <mode> <state>`.
   **[M]**; the threshold in amperes is unknown.
 - **state bit 2**: eight frames in five weeks, on a pump output while it was
   being worked on. **[H]** a protection state.
-- **state bit 6**: only in a learn session's blink.
+- **state bit 6**: only in a learn session's blink — with modes `02`/`03`,
+  and on the mode `01` frames (`0141`, `0149`) sent there after a press
+  (`bloc9-learn-session.txt`). **[M]**
 - Sent **on change only**, at most once per 100.8 ms per pair. A steady state
   is silent. **[M]**
 - A module answers a **remote frame** (RTR) on `0204`, `0216`, `0218` or
@@ -92,7 +94,8 @@ sends one every 20 ms). **[M]**
 
 ### Supply voltage — family `0204`, two bytes
 
-The module's own supply in 0.1 V, sent on change. On a healthy system it
+The module's own supply in 0.1 V, one big-endian word (`00F5` = 24.5 V),
+sent on change. No capture excerpt holds one. On a healthy system it
 tracks the battery; a supply that sags away from the battery voltage (read
 by a Bloc 7) preceded two collapses of the whole bus by hours. **[M]**
 
@@ -112,7 +115,8 @@ Each Bloc 9 holds a table of bindings (section 6). For a press that matches:
 - **Binding flag `00`**: the module acts on the **press** frame, about 48 ms
   later (48 of 50). **[M]**
 - **Binding flag `20`** (every AirSwitch binding): it acts on the **release**
-  (168 of 169); held longer than 0.5–0.7 s it **dims instead**: the module
+  (168 of 169; in `airswitch-press-echo-lamp.txt` contact 1, which switches
+  three outputs off, acted 38 ms after the press, before the release); held longer than 0.5–0.7 s it **dims instead**: the module
   ramps by itself, one status every 0.1 s, ×1.16 a step up and ×0.87 down,
   turning round at the ends, and stops where the finger lifts. **[M]**
 - Verbs: `1` toggle, `3` off; `2` **[H]** on.
@@ -126,7 +130,9 @@ switched off). A press without an echo is not an unbound press. **[M]**
 ### Lamp — family `0402`, to the surface
 
 `<page> FF` and twelve nibbles of which one is non-zero: its position is the
-button (index + 2), its value `2` lit, `1` dark. Sent by the Bloc 9 whenever
+button (index + 2), its value `2` lit, `1` dark. The nibbles are read low
+nibble first from byte 2: keypad button 2 is `…02 00…` in byte 2, button 10
+`…02 00` in byte 6 (`keypad-pump-toggle-load.txt`, `bloc9-learn-session.txt`). Sent by the Bloc 9 whenever
 an output bound to that button goes on or off, whatever the cause, a median
 38 ms *before* the output's own status frame. The lamps of a keypad and the
 tiles of the display are kept by the modules, not by the surfaces. **[M
@@ -252,7 +258,8 @@ press. **[M for a keypad button, H for an AirSwitch]**
 
 - **Clock** `00080000`: `YY MM DD DOW HH MM SS`, twice a minute. Answered
   when polled by remote frame.
-- **Display alarm** `00121C00#06 00 <01 raised | 00 cleared> 02 <code LE>`:
+- **Display alarm** `00121C00#<06|07> 00 <01 raised | 00 cleared> 02 <code LE>`
+  (the first byte is `07` on the third pair of `display-alarm-0012.txt`):
   raised while the tank with that function code read empty. **[M three
   pairs, H meaning]**
 - **`00020000`**: `#04` and `#00` around a learn session, `#02` once 1.3 s

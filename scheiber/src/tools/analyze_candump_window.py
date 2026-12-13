@@ -42,6 +42,9 @@ def load(t0, t1):
         if m.group(2) != a.iface:
             continue
         cid, pl = m.group(3), m.group(5)
+        if m.group(4):
+            # A remote frame carries no data; count it apart from the payloads.
+            pl = "R"
         e = d.setdefault(
             cid, {"n": 0, "pl": collections.Counter(), "first": ts, "last": ts}
         )

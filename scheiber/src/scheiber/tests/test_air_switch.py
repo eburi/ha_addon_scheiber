@@ -83,7 +83,16 @@ def test_process_message_fires_press_on_rising_edge_only(air_switch_device):
     air_switch_device.process_message(_msg(0x04001A80, bytes.fromhex("0152AB8102")))
     air_switch_device.process_message(_msg(0x04001A80, bytes.fromhex("0152AB8182")))
 
-    assert events == [{"event_type": "press"}, {"event_type": "press"}]
+    # ``press`` is unchanged; the quick release in between adds a short_press.
+    assert [e for e in events if e["event_type"] == "press"] == [
+        {"event_type": "press"},
+        {"event_type": "press"},
+    ]
+    assert events == [
+        {"event_type": "press"},
+        {"event_type": "short_press"},
+        {"event_type": "press"},
+    ]
 
 
 def test_process_message_ignores_other_configured_button(air_switch_device):

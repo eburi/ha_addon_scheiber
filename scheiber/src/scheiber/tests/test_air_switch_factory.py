@@ -70,3 +70,15 @@ devices:
     system._on_can_message(msg)
 
     assert events == [{"event_type": "press"}]
+
+
+def test_factory_creates_gateway_device(tmp_path):
+    from scheiber import create_scheiber_system
+    from scheiber.gateway import GatewayDevice
+
+    config_path = tmp_path / "scheiber.yaml"
+    config_path.write_text("devices:\n  - type: gateway\n    bus_id: 0\n")
+    system = create_scheiber_system("can9", config_path=str(config_path))
+    [gateway] = system.get_all_devices()
+    assert isinstance(gateway, GatewayDevice)
+    assert gateway.relay.entity_id == "scheiber_gateway_0_nmea2000_relay"

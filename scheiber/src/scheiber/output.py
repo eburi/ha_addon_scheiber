@@ -46,6 +46,15 @@ class Output:
     #: run is one episode. Release is polled from the device heartbeat (~1 Hz).
     LOAD_RELEASE_SECONDS = 2.0
 
+    #: Mode bytes seen only while an output blinks in an installer's learn
+    #: session (docs/protocol/scheiber-bus.md, section 6). They alternate every
+    #: 0.6 s with state bits 0, 3 and 6 set and are neither on nor dimmed.
+    LEARN_BLINK_MODES = (0x02, 0x03)
+
+    #: Bit 6 of the state byte: set only in a learn session's blink, also on
+    #: the mode 0x01 frames sent there after a press (bloc9-learn-session.txt).
+    LEARN_BLINK_STATE_BIT = 0x40
+
     def __init__(
         self,
         device_id: int,
@@ -91,6 +100,9 @@ class Output:
         # Load sensing (see LOAD_* class constants)
         self._load = False
         self._load_clear_since: Optional[float] = None
+
+        # Learn session (see LEARN_BLINK_* class constants)
+        self._in_learn_blink = False
 
         # Observers
         self._observers: List[Callable[[Dict[str, Any]], None]] = []
@@ -162,6 +174,9 @@ class Output:
             "energised": bool(mode_byte & 0x01) or bool(state_byte & 0x01),
             # Bit 3 of the state byte means load current is sensed.
             "load": bool(state_byte & Output.LOAD_BIT),
+            # A learn session's blink says nothing about the output's state.
+            "learn_blink": mode_byte in Output.LEARN_BLINK_MODES
+            or bool(state_byte & Output.LEARN_BLINK_STATE_BIT),
         }
 
     @staticmethod
@@ -212,7 +227,7 @@ class Output:
 
         return (state, brightness)
 
-    def decode_and_track(self, msg: can.Message) -> Tuple[bool, int]:
+    def decode_and_track(self, msg: can.Message) -> Optional[Tuple[bool, int]]:
         """
         Decode this output's state and feed the stale and load trackers.
 
@@ -220,11 +235,31 @@ class Output:
             msg: CAN message that matched this output
 
         Returns:
-            Tuple of (state: bool, brightness: int)
+            Tuple of (state: bool, brightness: int), or None when the frame
+            carries no state for this output (a learn session's blink): the
+            caller then holds the output's last state.
         """
         frame = self.decode_output_frame(msg, self.switch_nr)
         if frame is None:
             return (False, 0)
+
+        if frame["learn_blink"]:
+            # Neither the output nor its load sensor follows the blink.
+            if not self._in_learn_blink:
+                self._in_learn_blink = True
+                self.logger.info(
+                    f"Output '{self.name}' (S{self.switch_nr + 1}) on bloc9 "
+                    f"{self._route_slug()} blinks in a learn session "
+                    f"(mode=0x{frame['mode_byte']:02X}, "
+                    f"state=0x{frame['state_byte']:02X}); holding its last state"
+                )
+            return None
+        if self._in_learn_blink:
+            self._in_learn_blink = False
+            self.logger.info(
+                f"Output '{self.name}' (S{self.switch_nr + 1}) on bloc9 "
+                f"{self._route_slug()} left the learn session's blink"
+            )
 
         self._note_stale_sample(frame)
         self._note_load_sample(frame)

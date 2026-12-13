@@ -171,16 +171,37 @@ def test_companion_frames_are_captured_separately():
     service = InteractionDiscoveryService(FakeRuntimeController())
     service.start("bow salon door", 4)
 
+    # A bindings answer (0x040E) is not decoded here and stays companion traffic.
     companion = can.Message(
-        arbitration_id=0x04020F81,
-        data=bytes.fromhex("00FF002000000000"),
+        arbitration_id=0x040E06C0,
+        data=bytes.fromhex("04001C000900FF11"),
         is_extended_id=True,
     )
     service._handle_message(companion)
 
     snapshot = service.snapshot()
     assert snapshot["current_step"]["companion_count"] == 1
+    assert snapshot["current_step"]["lamp_count"] == 0
     assert snapshot["current_step"]["event_count"] == 0
+
+
+def test_lamp_frames_are_decoded_not_companion():
+    service = InteractionDiscoveryService(FakeRuntimeController())
+    service.start("bow salon door", 4)
+
+    lamp = can.Message(
+        arbitration_id=0x04020F81,
+        data=bytes.fromhex("00FF002000000000"),
+        is_extended_id=True,
+    )
+    service._handle_message(lamp)
+
+    step = service.snapshot()["current_step"]
+    assert step["companion_count"] == 0
+    assert step["lamp_count"] == 1
+    # Byte 3, high nibble: position 3, button 5, lit.
+    assert step["recent_lamps"][0]["button"] == 5
+    assert step["recent_lamps"][0]["lit"] is True
 
 
 def test_deferred_wired_family_is_not_confirmed_air_switch():
@@ -310,3 +331,25 @@ def test_step_sequences_cover_the_documented_vimar_layouts():
         "top_right",
         "bottom_right",
     ]
+
+
+def test_echo_summary_from_the_airswitch_capture():
+    from scheiber.tests.capture_files import capture
+
+    service = InteractionDiscoveryService(FakeRuntimeController())
+    service.start("salon", 4)
+    for msg in capture("airswitch-press-echo-lamp.txt"):
+        service._handle_message(msg)
+
+    step = service.snapshot()["current_step"]
+    summary = step["echo_summary"]
+    assert summary["presses"] == 8
+    # Five presses switched an output on and were echoed; contact 1 switched
+    # everything off twice and is silent by design, not unbound.
+    assert summary["presses_switched_on"] == 5
+    assert summary["presses_without_echo"] == 3
+    assert summary["echo_modules"] == ["4"]
+    assert "not evidence of an unbound button" in summary["note"]
+    assert step["echo_count"] == 5
+    assert step["lamp_count"] == 5
+    assert step["companion_count"] == 0

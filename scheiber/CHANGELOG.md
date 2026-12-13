@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.6.0] - 2026-12-13
+
+Hear more of the bus; nothing new is sent. Every decoder is tested against the capture excerpts in `docs/protocol/captures/`.
+
+### Added
+- AirSwitch buttons fire two more event types next to the existing `press` (unchanged: the contact closing): `short_press` on a release that comes sooner than 0.6 s, which is when a Bloc9 toggles the bound output, and `long_press` when the contact stays closed past 0.6 s, which is when a Bloc9 starts to dim instead. An automation on `short_press` no longer fires for a hold that only dimmed
+- Diagnostic sensors that need no configuration: `sensor.scheiber_bloc9_<bus>_supply_voltage` (a Bloc9's own supply, `0x0204`, 0.1 V) and `sensor.scheiber_<type>_<bus>_configuration_signature` for every configured Bloc9, Bloc7, SourceSelector and gateway (heartbeat bytes 1-4 in hex). The add-on logs a warning when bytes 2-4 change: in five weeks of captures they changed exactly when a module was reconfigured
+- Device type `gateway` for the CAN/NMEA 2000 gateway (module type `0x23`), observed only. `binary_sensor.scheiber_gateway_<bus>_nmea2000_relay` (device class `running`) is ON while the relay streams `0x0E60`-`0x0E66` arrive, OFF when none has come for 5 s while the gateway's heartbeat goes on (a service tool's `0x096C` poll stops the relay until a second poll or a power cycle), and unavailable while the gateway is not heard at all. The setup UI's Bloc7/sensor tab proposes the gateway when it hears its heartbeat; nothing is added until you press "Add gateway to configuration"
+- Lamp frames `0x0402` and echoes `0x0408` are decoded. The setup UI's guided capture shows which surface and button a lamp frame names and counts the presses a module echoed. An echo is sent only when a press switched an output on, so the summary says how many presses switched something on and no longer treats a silent press as an unbound one. AirSwitch discovery records which Bloc9 switched an output on for each button
+- `scheiber.frames` names every frame family and module type of `docs/protocol/scheiber-bus.md`; `scheiber.candump` reads `candump -L` lines, remote frames included
+
+### Changed
+- An output that blinks in an installer's learn session (modes `0x02`/`0x03`, state bit 6) holds its last state, and so does its load sensor, instead of flapping every 0.6 s
+- Remote frames (requests without data, `#R` in a capture) are recognised wherever the add-on and its tools read frames and are never decoded as data. A tool polling a Bloc9's status no longer reaches the outputs as short status frames; the inspector counts remote frames apart from the data
+- Frames of a known family from a module that is not configured (keypad, display, CAN/CAN-SD interface, the clock, learn sessions, bindings, ISO-TP) are logged once at debug level instead of as "Unknown CAN ID"; that warning now holds only what really is unknown. A display alarm (`0x0012`) is logged at info level with its code; it gets no entity because what the code means is a hypothesis
+- Bloc7 and SourceSelector devices match their own heartbeat for the configuration signature (a Bloc7 configured with a `bus_id` above 15 has none)
+- The native integration's `core/` copy carries the device-layer changes (frames, remote frames, learn session, diagnostics, AirSwitch timing); its entities are unchanged
+
 ## [7.5.0] - 2026-12-12
 
 ### Added
