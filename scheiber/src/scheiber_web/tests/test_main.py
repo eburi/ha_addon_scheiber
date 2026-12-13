@@ -162,3 +162,26 @@ def test_poll_option_is_aligned_with_config_yaml_and_run_sh():
     assert "bashio::config 'poll_state_on_start' 'true'" in run_sh
     assert run_sh.count('"${POLL_STATE_ARG}"') == 2
     assert "--no-poll-state-on-start" in run_sh
+
+
+def test_allow_configuration_read_defaults_off_and_is_aligned():
+    from pathlib import Path
+
+    import yaml
+
+    parser = web_main.build_parser()
+    base = ["--can-interface", "can1", "--mqtt-host", "localhost"]
+    assert (
+        web_main.build_settings(parser.parse_args(base)).allow_configuration_read
+        is False
+    )
+    on = parser.parse_args(base + ["--allow-configuration-read"])
+    assert web_main.build_settings(on).allow_configuration_read is True
+
+    addon = Path(__file__).resolve().parents[3]
+    manifest = yaml.safe_load((addon / "config.yaml").read_text())
+    assert manifest["options"]["allow_configuration_read"] is False
+    assert manifest["schema"]["allow_configuration_read"] == "bool?"
+    run_sh = (addon / "run.sh").read_text()
+    assert "bashio::config 'allow_configuration_read' 'false'" in run_sh
+    assert "CMD+=(--allow-configuration-read)" in run_sh

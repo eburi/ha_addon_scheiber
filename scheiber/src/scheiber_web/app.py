@@ -12,10 +12,12 @@ from scheiber.config import (
     load_editor_state,
     validate_editor_config,
 )
+from scheiber.config_reader import ConfigurationReadError
 
 from .air_switch_discovery import AirSwitchDiscoveryService
 from .bloc7_candidates import build_bloc7_candidate_snapshot
 from .config_ops import ConfigApplyError, apply_editor_config
+from .configuration_proposals import build_proposals
 from .discovery import Bloc9DiscoveryService
 from .frontend_heartbeat import FrontendHeartbeatMonitor
 from .inspector import CanInspector
@@ -351,6 +353,44 @@ def create_app(
                 "switch_nr": int(switch_nr),
                 "can_id": f"0x{can_id:08X}",
             }
+        )
+
+    @app.post("/api/bloc9/configuration-read")
+    def read_bloc9_configuration():
+        """Read one configured Bloc9's configuration, on the user's request."""
+        require_web_ui()
+        payload = request.get_json(silent=True) or {}
+        try:
+            bus_id = int(payload["bus_id"])
+            segment_id = int(payload.get("segment_id") or 0)
+        except (KeyError, TypeError, ValueError):
+            return (
+                jsonify({"error": "bus_id is required", "code": "invalid_request"}),
+                400,
+            )
+        try:
+            decoded = runtime_controller.read_bloc9_configuration(bus_id, segment_id)
+        except PermissionError as exc:
+            return (
+                jsonify({"error": str(exc), "code": "configuration_read_disabled"}),
+                403,
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc), "code": "invalid_request"}), 400
+        except (RuntimeError, ConfigurationReadError) as exc:
+            return (
+                jsonify({"error": str(exc), "code": "configuration_read_failed"}),
+                409,
+            )
+        except Exception as exc:  # the bus went away mid-read (a reload)
+            app.logger.error(f"Configuration read failed: {exc}")
+            return (
+                jsonify({"error": str(exc), "code": "configuration_read_failed"}),
+                409,
+            )
+        editor_state = load_editor_state(settings.config_path)
+        return jsonify(
+            build_proposals(bus_id, segment_id, decoded, editor_state.get("config", {}))
         )
 
     @app.get("/api/setup-helper")

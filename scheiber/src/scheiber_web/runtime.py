@@ -12,6 +12,8 @@ from typing import Callable, List, Optional
 import can
 from can_mqtt_bridge import MQTTBridge
 
+from scheiber.bloc9_image import decode_image
+from scheiber.config_reader import Bloc9ConfigurationReader
 from scheiber.discovery import build_bloc9_address_byte
 
 
@@ -32,6 +34,7 @@ class RuntimeSettings:
     log_level: str = "info"
     read_only: bool = False
     poll_state_on_start: bool = True
+    allow_configuration_read: bool = False
     host: str = "0.0.0.0"
     port: int = 8099
     web_ui_enabled: bool = True
@@ -57,6 +60,7 @@ class BridgeRuntimeController:
         self._last_error: Optional[str] = None
         self._started_at: Optional[float] = None
         self._last_reload_at: Optional[float] = None
+        self._configuration_reader: Optional[Bloc9ConfigurationReader] = None
 
     def start(self) -> None:
         """Start the managed bridge."""
@@ -176,6 +180,37 @@ class BridgeRuntimeController:
             self._bridge.system.can_bus.send_message(can_id, data)
             return can_id
 
+    def read_bloc9_configuration(self, bus_id: int, segment_id: int = 0) -> dict:
+        """
+        Read one configured Bloc9's configuration image, on a person's request.
+
+        Refused unless the add-on option allow_configuration_read is on, in
+        read-only mode, and for a Bloc9 that is not configured. Reads only
+        (scheiber.config_reader); one module at a time.
+        """
+        if not self.settings.allow_configuration_read:
+            raise PermissionError(
+                "Reading a module's configuration is off; turn on the add-on "
+                "option allow_configuration_read"
+            )
+        if self.settings.read_only:
+            raise RuntimeError("Bridge is running in read-only mode")
+        with self._lock:
+            if self._bridge is None:
+                raise RuntimeError("Bridge is not running")
+            system = self._bridge.system
+            if system.get_device("bloc9", bus_id, segment_id) is None:
+                raise ValueError(f"Bloc9 {bus_id}/{segment_id} is not configured")
+            if self._configuration_reader is None or (
+                self._configuration_reader.can_bus is not system.can_bus
+            ):
+                self._configuration_reader = Bloc9ConfigurationReader(
+                    system.can_bus, logger=self.logger.getChild("config_read")
+                )
+            reader = self._configuration_reader
+        image = reader.read(bus_id, segment_id, identifier=0x0000)
+        return decode_image(image)
+
     def has_live_runtime(self) -> bool:
         """Return whether the bridge is active."""
         with self._lock:
@@ -200,6 +235,7 @@ class BridgeRuntimeController:
                 "state_file": self.settings.state_file,
                 "read_only": self.settings.read_only,
                 "poll_state_on_start": self.settings.poll_state_on_start,
+                "allow_configuration_read": self.settings.allow_configuration_read,
                 "web_ui_enabled": self.settings.web_ui_enabled,
                 "mcp_server_enabled": self.settings.mcp_server_enabled,
             }

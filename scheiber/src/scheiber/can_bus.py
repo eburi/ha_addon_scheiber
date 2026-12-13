@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import can
 
-from .send_policy import check_pollable, check_sendable
+from .send_policy import check_isotp_frame, check_pollable, check_sendable
 
 
 class ScheiberCanBus:
@@ -137,6 +137,45 @@ class ScheiberCanBus:
             self.logger.debug(f"CAN TX remote frame: ID=0x{arbitration_id:08X}")
         except Exception as e:
             self.logger.error(f"Failed to send CAN remote frame: {e}")
+            raise
+        return True
+
+    def send_isotp_frame(self, arbitration_id: int, data: bytes) -> bool:
+        """
+        Send one frame of a configuration read (ISO-TP).
+
+        Only the four frames of ``scheiber.send_policy`` pass: a Bloc9 read
+        request (first and consecutive frame) and the reader's flow control.
+        A write cannot be sent. Refused in read-only mode.
+
+        Returns:
+            True if sent, False if refused in read-only mode
+
+        Raises:
+            NotReadableError: For any other frame
+            RuntimeError: If the bus is not initialized
+        """
+        check_isotp_frame(arbitration_id, data)
+
+        if self.read_only:
+            self.logger.warning(
+                f"Cannot send configuration read in read-only mode: 0x{arbitration_id:08X}"
+            )
+            return False
+
+        if not self.bus:
+            raise RuntimeError("CAN bus not initialized")
+
+        msg = can.Message(arbitration_id=arbitration_id, data=data, is_extended_id=True)
+        try:
+            self.bus.send(msg)
+            with self.stats_lock:
+                self.stats["messages_sent"] += 1
+            self.logger.debug(
+                f"CAN TX ISO-TP: ID=0x{arbitration_id:08X} Data={bytes(data).hex()}"
+            )
+        except Exception as e:
+            self.logger.error(f"Failed to send ISO-TP frame: {e}")
             raise
         return True
 

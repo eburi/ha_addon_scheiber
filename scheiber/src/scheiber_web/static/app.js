@@ -904,6 +904,8 @@ function renderBloc9Cards() {
                 .join("")}
             </div>
 
+            ${configured ? renderConfigurationRead(cardKey, configured) : ""}
+
             <div class="card-footer">
               <div class="card-hint">
                 ${validation.valid ? (configured ? (dirty ? "Unsaved changes ready to apply." : "No unsaved changes.") : "Ready to add once you want it in the saved configuration.") : "Complete the highlighted fields before saving."}
@@ -920,6 +922,90 @@ function renderBloc9Cards() {
       `;
     })
     .join("");
+}
+
+function renderConfigurationRead(cardKey, device) {
+  if (!state.runtime.allow_configuration_read || state.runtime.read_only) return "";
+  const result = (state.configurationReads || {})[cardKey];
+  const actionKey = `read-configuration:${cardKey}`;
+  const button = `<button type="button" data-action="read-bloc9-configuration" data-card-key="${escapeHtml(cardKey)}" data-bus-id="${escapeHtml(device.bus_id)}" data-segment-id="${escapeHtml(device.segment_id || 0)}" ${actionAttrs(actionKey, !state.runtime.running)}>Read this module's configuration</button>`;
+  if (!result) {
+    return `<div class="card-footer"><div class="card-hint">Reads the module's bindings, output kinds and function codes over the bus, as the Scheiber display does. Nothing is written to the module or to your configuration.</div>${button}</div>`;
+  }
+  if (result.error) {
+    return `<div class="card-footer"><div class="card-hint warning">${escapeHtml(result.error)}</div>${button}</div>`;
+  }
+  const outputs = result.outputs
+    .map(
+      (output) => `<span class="summary-chip">${escapeHtml(output.output.toUpperCase())} ${escapeHtml(output.name)} · kind ${escapeHtml(output.kind_hex)} · ${escapeHtml(output.after_power_loss)} after a power loss · ${output.function_code ? `function ${escapeHtml(output.function_code)}` : "no function code"}</span>`,
+    )
+    .join("");
+  const bindings = result.bindings
+    .map((binding, index) => {
+      const proposal = binding.proposal;
+      const accept = proposal && !proposal.configured
+        ? `<button type="button" data-action="accept-air-switch-proposal" data-card-key="${escapeHtml(cardKey)}" data-binding-index="${index}" ${actionAttrs(`accept-proposal:${cardKey}:${index}`, false)}>Add AirSwitch button</button>`
+        : proposal?.type === "same_air_switch_button"
+          ? `<span class="summary-chip">same button as above</span>`
+          : proposal ? `<span class="summary-chip positive">button configured</span>` : "";
+      return `<div class="summary-bar compact"><span class="summary-chip">${escapeHtml(binding.surface_label)} button ${escapeHtml(binding.button)} → ${escapeHtml(binding.verb)} ${escapeHtml(binding.output_name)} (on ${escapeHtml(binding.acts_on)})</span>${accept}</div>`;
+    })
+    .join("");
+  return `
+    <div class="candidate-list">
+      <p class="card-state-summary">${escapeHtml(result.note)}</p>
+      <div class="summary-bar compact">${outputs}</div>
+      ${bindings || `<p class="card-state-summary">No bindings.</p>`}
+    </div>
+    <div class="card-footer"><div class="card-hint">Read from the module just now.</div>${button}</div>
+  `;
+}
+
+async function readBloc9Configuration(cardKey, busId, segmentId) {
+  const actionKey = `read-configuration:${cardKey}`;
+  state.configurationReads = state.configurationReads || {};
+  setBusy(actionKey, true);
+  try {
+    const response = await fetch(resolveAppUrl("api/bloc9/configuration-read"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bus_id: Number(busId), segment_id: Number(segmentId || 0) }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    state.configurationReads[cardKey] = response.ok
+      ? payload
+      : { error: payload.error || "The configuration could not be read." };
+  } catch (error) {
+    state.configurationReads[cardKey] = { error: `The configuration could not be read: ${error}` };
+  } finally {
+    setBusy(actionKey, false);
+  }
+  rerender(() => renderTabIfVisible("bloc9"));
+}
+
+async function acceptAirSwitchProposal(cardKey, bindingIndex) {
+  const result = (state.configurationReads || {})[cardKey];
+  const proposal = result?.bindings?.[Number(bindingIndex)]?.proposal;
+  if (!proposal) return;
+  const nextConfig = clone(state.config);
+  let device = nextConfig.devices.find(
+    (entry) => entry.type === "air_switch" && String(entry.identity).toUpperCase() === proposal.identity,
+  );
+  if (!device) {
+    device = { type: "air_switch", identity: proposal.identity, name: `AirSwitch ${proposal.identity}`, description: "", buttons: {} };
+    nextConfig.devices.push(device);
+  }
+  device.buttons = device.buttons || {};
+  device.buttons[String(proposal.button_index)] = {
+    name: proposal.name,
+    entity_id: proposal.entity_id,
+    published: true,
+  };
+  const success = await applyConfig(nextConfig, `Added AirSwitch ${proposal.identity} button ${proposal.button_index}.`);
+  if (success) {
+    proposal.configured = true;
+    rerender(() => renderTabIfVisible("bloc9"));
+  }
 }
 
 function nextBloc7BusId() {
@@ -3195,6 +3281,18 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "save-bloc7-candidate") {
     await saveBloc7Candidate(actionTarget.dataset.candidateKey);
+    return;
+  }
+  if (action === "read-bloc9-configuration") {
+    await readBloc9Configuration(
+      actionTarget.dataset.cardKey,
+      actionTarget.dataset.busId,
+      actionTarget.dataset.segmentId,
+    );
+    return;
+  }
+  if (action === "accept-air-switch-proposal") {
+    await acceptAirSwitchProposal(actionTarget.dataset.cardKey, actionTarget.dataset.bindingIndex);
     return;
   }
   if (action === "add-gateway") {
