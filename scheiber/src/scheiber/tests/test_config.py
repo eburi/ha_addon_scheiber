@@ -57,7 +57,9 @@ def test_runtime_to_editor_config_converts_bloc9_pulses():
 
     assert warnings == []
     assert normalized["devices"][0]["outputs"]["s4"]["role"] == "pulse"
-    assert normalized["devices"][0]["outputs"]["s4"]["entity_id"] == "flybridge_door_close"
+    assert (
+        normalized["devices"][0]["outputs"]["s4"]["entity_id"] == "flybridge_door_close"
+    )
 
 
 def test_runtime_to_editor_config_reads_segment_id():
@@ -394,7 +396,9 @@ def test_validate_editor_config_allows_shared_logical_pulse_entity_id():
 
     assert warnings == []
     assert normalized["devices"][0]["outputs"]["s2"]["role"] == "pulse"
-    assert normalized["devices"][1]["outputs"]["s2"]["entity_id"] == "flybridge_door_close"
+    assert (
+        normalized["devices"][1]["outputs"]["s2"]["entity_id"] == "flybridge_door_close"
+    )
 
 
 def test_validate_editor_config_accepts_bloc7_sensor_strings():

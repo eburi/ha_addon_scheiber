@@ -41,9 +41,7 @@ class MQTTButton:
         self.unique_id = f"scheiber_{device_type}_{self.device_slug}_{self.switch_name}"
         self.entity_id = hardware_pulse.entity_id
         self.discovery_name = format_discovery_name(self.entity_id)
-        base_topic = (
-            f"{mqtt_topic_prefix}/scheiber/{device_type}/{self.device_slug}/{self.switch_name}"
-        )
+        base_topic = f"{mqtt_topic_prefix}/scheiber/{device_type}/{self.device_slug}/{self.switch_name}"
         self.config_topic = f"{mqtt_topic_prefix}/button/{self.entity_id}/config"
         self.availability_topic = f"{base_topic}/availability"
         self.command_topic = f"{base_topic}/set"
