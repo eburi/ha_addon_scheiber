@@ -46,6 +46,9 @@ def analyze_dimming(can_interface="can1"):
             msg = bus.recv(timeout=1.0)
             if msg is None:
                 continue
+            # A remote frame asks for a frame and carries no data: never decode it.
+            if msg.is_remote_frame:
+                continue
 
             arb = msg.arbitration_id
             device_key, device_config, matcher, bus_id = find_device_and_matcher(arb)

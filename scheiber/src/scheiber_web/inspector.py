@@ -8,11 +8,18 @@ from typing import Any, Dict, List, Optional
 
 import can
 
+from scheiber.candump import is_remote_frame
 from scheiber.discovery import (
     BLOC9_STATE_GROUPS,
     classify_bloc9_message,
     decode_bloc9_address,
     format_bloc9_route_slug,
+)
+from scheiber.frames import (
+    classify_frame,
+    decode_echo_frame,
+    decode_heartbeat,
+    decode_lamp_frame,
 )
 from scheiber.protocol import classify_message_family
 
@@ -80,8 +87,25 @@ def _format_command_state(switch_nr: int, mode: int, brightness: int) -> str:
     return f"{output_name}: mode 0x{mode:02X}"
 
 
-def _describe_known_message(arbitration_id: int, data: bytes) -> Dict[str, Any]:
+def _describe_known_message(
+    arbitration_id: int, data: bytes, remote_only: bool = False
+) -> Dict[str, Any]:
     """Return decoded human-readable metadata for known CAN messages."""
+    if remote_only:
+        # Only remote frames seen: there is no data to decode.
+        frame = classify_frame(arbitration_id)
+        if frame is None:
+            return {"is_known": False, "known_kind": None, "known_messages": []}
+        who = frame["module_label"] or f"type {frame['module_type']}"
+        route = f" #{frame['route_slug']}" if frame["route_slug"] else ""
+        return {
+            "is_known": True,
+            "known_kind": frame["family_name"],
+            "known_messages": [
+                f"{who}{route} {frame['family_name'].replace('_', ' ')}",
+                "remote frame only (a request, no data)",
+            ],
+        }
     msg = can.Message(
         arbitration_id=arbitration_id,
         data=data,
@@ -146,6 +170,36 @@ def _describe_known_message(arbitration_id: int, data: bytes) -> Dict[str, Any]:
             },
         }
 
+    frame = classify_frame(arbitration_id)
+    if frame is not None:
+        who = frame["module_label"] or f"type {frame['module_type']}"
+        route = f" #{frame['route_slug']}" if frame["route_slug"] else ""
+        messages = [f"{who}{route} {frame['family_name'].replace('_', ' ')}"]
+        lamp = decode_lamp_frame(msg)
+        echo = decode_echo_frame(msg)
+        heartbeat = decode_heartbeat(msg)
+        if lamp is not None:
+            messages.append(
+                ", ".join(
+                    f"page {lamp['page']} button {entry['button']} "
+                    f"{'lit' if entry['lit'] else 'dark'}"
+                    for entry in lamp["lamps"]
+                )
+                or "no lamp"
+            )
+        elif echo is not None:
+            messages.append(
+                f"acted on {echo['source'] or 'surface'} {echo['surface_hex']} "
+                f"button {echo['button']} (an output went on)"
+            )
+        elif heartbeat is not None:
+            messages.append(f"configuration signature {heartbeat['signature']}")
+        return {
+            "is_known": True,
+            "known_kind": frame["family_name"],
+            "known_messages": messages,
+        }
+
     return {"is_known": False, "known_kind": None, "known_messages": []}
 
 
@@ -202,7 +256,9 @@ class CanInspector:
                 freq = entry["count"] / elapsed if elapsed > 0 else 0.0
                 last_data = list(entry["last_data"])
                 prev_data = list(entry["prev_data"]) if entry["prev_data"] else None
-                known_info = _describe_known_message(arb_id, entry["last_data"])
+                known_info = _describe_known_message(
+                    arb_id, entry["last_data"], remote_only=entry["count"] == 0
+                )
                 entries.append(
                     {
                         "arbitration_id": f"0x{arb_id:08X}",
@@ -219,6 +275,7 @@ class CanInspector:
                         "is_known": known_info["is_known"],
                         "known_kind": known_info["known_kind"],
                         "known_messages": known_info["known_messages"],
+                        "remote_count": entry.get("remote_count", 0),
                     }
                 )
             return {
@@ -244,7 +301,9 @@ class CanInspector:
 
             last_data = entry["last_data"]
             prev_data = entry["prev_data"]
-            known_info = _describe_known_message(arb_id, last_data)
+            known_info = _describe_known_message(
+                arb_id, last_data, remote_only=entry["count"] == 0
+            )
 
             history_out = []
             raw_history = list(entry["history"])  # oldest → newest
@@ -276,6 +335,8 @@ class CanInspector:
                 "prev_data": list(prev_data) if prev_data else None,
                 "bit_diff": _compute_bit_diff(prev_data, last_data),
                 "history": history_out,
+                "remote_count": entry.get("remote_count", 0),
+                "last_remote_at": entry.get("last_remote_at"),
                 "is_known": known_info["is_known"],
                 "known_kind": known_info["known_kind"],
                 "known_messages": known_info["known_messages"],
@@ -296,6 +357,25 @@ class CanInspector:
 
             self._total_messages += 1
             self._last_message_at = now
+
+            if is_remote_frame(msg):
+                # A request without data: counted, never stored as data.
+                entry = self._table.setdefault(
+                    arb_id,
+                    {
+                        "first_seen": now,
+                        "last_seen": now,
+                        "count": 0,
+                        "dlc": 0,
+                        "last_data": b"",
+                        "prev_data": None,
+                        "history": [],
+                    },
+                )
+                entry["remote_count"] = entry.get("remote_count", 0) + 1
+                entry["last_remote_at"] = now
+                entry["last_seen"] = now
+                return
 
             if arb_id not in self._table:
                 self._table[arb_id] = {

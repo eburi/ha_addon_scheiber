@@ -273,6 +273,9 @@ class Message0x02040588Analyzer:
                 msg = self.can_bus.recv(timeout=1.0)
                 if msg is None:
                     continue
+                # A remote frame asks for a frame and carries no data: never decode it.
+                if msg.is_remote_frame:
+                    continue
 
                 timestamp = time.time() - start_time
                 arb_id = msg.arbitration_id

@@ -1748,7 +1748,7 @@ function renderBloc7Cards() {
     })
     .join("");
 
-  const html = [draftCardsHtml, candidateCardsHtml].filter(Boolean).join("");
+  const html = [draftCardsHtml, candidateCardsHtml, renderGatewayCards()].filter(Boolean).join("");
   if (!html) {
     container.className = "card-list empty-state";
     container.textContent = "No Bloc7 devices or candidates are visible yet.";
@@ -1756,6 +1756,94 @@ function renderBloc7Cards() {
   }
   container.className = "card-list";
   container.innerHTML = html;
+}
+
+function configuredGateway(busId, segmentId) {
+  return (state.config.devices || []).find(
+    (device) =>
+      device.type === "gateway"
+      && routeSlug(device.bus_id, device.segment_id || 0) === routeSlug(busId, segmentId || 0),
+  );
+}
+
+function renderGatewayCards() {
+  const proposals = state.bloc7Discovery.module_candidates || [];
+  const configuredOnly = (state.config.devices || []).filter(
+    (device) =>
+      device.type === "gateway"
+      && !proposals.some((candidate) => candidate.route_slug === routeSlug(device.bus_id, device.segment_id || 0)),
+  );
+  const cards = proposals.map((candidate) => {
+    const configured = configuredGateway(candidate.bus_id, candidate.segment_id);
+    const relay = candidate.relay_streams_seen.length
+      ? `relay streams heard: ${candidate.relay_streams_seen.join(", ")}`
+      : "no relay stream heard yet";
+    const actionKey = `add-gateway:${candidate.candidate_key}`;
+    return `
+      <article class="setup-card tone-${configured ? "configured" : "discovered"}">
+        <div class="card-banner">
+          <span class="status-badge">${escapeHtml(configured ? "configured" : "proposed")}</span>
+          <span class="status-meta">${escapeHtml(candidate.route_slug)} · ${escapeHtml(candidate.arbitration_id)}</span>
+        </div>
+        <div class="card-header">
+          <div>
+            <h3>${escapeHtml(configured?.name || candidate.title)}</h3>
+            <p>${escapeHtml(candidate.summary)}</p>
+            <p class="card-state-summary">${escapeHtml(relay)}</p>
+          </div>
+        </div>
+        <div class="card-footer">
+          <div class="card-hint">${escapeHtml(configured ? "In the configuration." : "Nothing is added until you add it.")}</div>
+          ${configured ? "" : `<button type="button" data-action="add-gateway" data-candidate-key="${escapeHtml(candidate.candidate_key)}" ${actionAttrs(actionKey, false, "primary")}>Add gateway to configuration</button>`}
+        </div>
+      </article>
+    `;
+  });
+  configuredOnly.forEach((device) => {
+    cards.push(`
+      <article class="setup-card tone-configured">
+        <div class="card-banner">
+          <span class="status-badge">configured</span>
+          <span class="status-meta">${escapeHtml(routeSlug(device.bus_id, device.segment_id || 0))}</span>
+        </div>
+        <div class="card-header">
+          <div>
+            <h3>${escapeHtml(device.name || `CAN/NMEA 2000 gateway #${routeSlug(device.bus_id, device.segment_id || 0)}`)}</h3>
+            <p>Not heard since discovery started.</p>
+          </div>
+        </div>
+      </article>
+    `);
+  });
+  return cards.join("");
+}
+
+async function addGatewayCandidate(candidateKey) {
+  const candidate = (state.bloc7Discovery.module_candidates || []).find(
+    (entry) => entry.candidate_key === candidateKey,
+  );
+  if (!candidate) {
+    showToast("The gateway is no longer visible.", "error");
+    return;
+  }
+  if (configuredGateway(candidate.bus_id, candidate.segment_id)) return;
+  const nextConfig = clone(state.config);
+  nextConfig.devices.push({
+    type: "gateway",
+    bus_id: Number(candidate.bus_id),
+    segment_id: Number(candidate.segment_id || 0),
+    name: `Gateway ${candidate.route_slug}`,
+    description: `Proposed from heartbeat ${candidate.arbitration_id}`,
+  });
+  const actionKey = `add-gateway:${candidateKey}`;
+  setBusy(actionKey, true);
+  try {
+    const success = await applyConfig(nextConfig, `Added gateway ${candidate.route_slug}.`);
+    if (!success) return;
+  } finally {
+    setBusy(actionKey, false);
+  }
+  rerender(() => renderTabIfVisible("bloc7"));
 }
 
 function renderAirSwitchCards() {
@@ -1811,7 +1899,7 @@ function renderAirSwitchCards() {
                     <div class="sensor-card-header">
                       <div>
                         <h4>${escapeHtml(buttonDraft.name || item.default_label || `Index ${item.index}`)}</h4>
-                        <p class="sensor-live-summary">index ${escapeHtml(item.index)} · press ${escapeHtml(item.press_count || 0)} · release ${escapeHtml(item.release_count || 0)}</p>
+                        <p class="sensor-live-summary">index ${escapeHtml(item.index)} · press ${escapeHtml(item.press_count || 0)} · release ${escapeHtml(item.release_count || 0)}${Object.keys(item.echo_modules || {}).length ? ` · switched on by Bloc9 ${Object.keys(item.echo_modules).map((slug) => `#${escapeHtml(slug)}`).join(", ")}` : ""}</p>
                       </div>
                       <span class="summary-chip ${buttonDraft.published !== false ? "positive" : "negative"}">${buttonDraft.published !== false ? "published" : "not published"}</span>
                     </div>
@@ -2323,8 +2411,26 @@ function renderInteractionsPanel() {
           <div class="summary-bar compact">
             <span class="summary-chip positive">${currentStep.event_count} button frame${currentStep.event_count === 1 ? "" : "s"}</span>
             <span class="summary-chip">${currentStep.reaction_count} reaction${currentStep.reaction_count === 1 ? "" : "s"}</span>
+            ${currentStep.lamp_count ? `<span class="summary-chip">${currentStep.lamp_count} lamp frame${currentStep.lamp_count === 1 ? "" : "s"}</span>` : ""}
+            ${currentStep.echo_count ? `<span class="summary-chip">${currentStep.echo_count} echo${currentStep.echo_count === 1 ? "" : "es"}</span>` : ""}
             ${currentStep.companion_count ? `<span class="summary-chip">${currentStep.companion_count} companion frame${currentStep.companion_count === 1 ? "" : "s"}</span>` : ""}
           </div>
+          ${
+            currentStep.echo_summary && currentStep.echo_summary.presses
+              ? `<div class="summary-bar compact">
+                  <span class="summary-chip">${currentStep.echo_summary.presses_switched_on} of ${currentStep.echo_summary.presses} press${currentStep.echo_summary.presses === 1 ? "" : "es"} switched an output on${currentStep.echo_summary.echo_modules.length ? ` (Bloc9 ${currentStep.echo_summary.echo_modules.map((slug) => `#${escapeHtml(slug)}`).join(", ")})` : ""}</span>
+                  <span class="summary-chip" title="${escapeHtml(currentStep.echo_summary.note)}">a press without an echo switched off, it is not unbound</span>
+                </div>`
+              : ""
+          }
+          ${
+            (currentStep.recent_lamps || []).length
+              ? `<div class="summary-bar compact">${currentStep.recent_lamps
+                  .slice(-4)
+                  .map((lamp) => `<span class="summary-chip">${escapeHtml(lamp.surface_label)} page ${escapeHtml(lamp.page)} button ${escapeHtml(lamp.button ?? "?")} ${lamp.lit ? "lit" : "dark"}</span>`)
+                  .join("")}</div>`
+              : ""
+          }
           ${
             currentStep.confirmed_air_switch
               ? `<div class="summary-bar compact">
@@ -3089,6 +3195,10 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "save-bloc7-candidate") {
     await saveBloc7Candidate(actionTarget.dataset.candidateKey);
+    return;
+  }
+  if (action === "add-gateway") {
+    await addGatewayCandidate(actionTarget.dataset.candidateKey);
     return;
   }
   if (action === "add-bloc7-sensor") {

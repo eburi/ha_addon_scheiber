@@ -87,10 +87,15 @@ function formatBytes(data, prevData) {
 }
 
 function renderKnownMessages(entry) {
-  if (!entry.is_known || !entry.known_messages?.length) return "";
+  const remote = entry.remote_count
+    ? `<div class="inspect-known-message">${entry.remote_count} remote frame${entry.remote_count === 1 ? "" : "s"} (requests, no data)</div>`
+    : "";
+  if (!entry.is_known || !entry.known_messages?.length) {
+    return remote ? `<div class="inspect-known-messages">${remote}</div>` : "";
+  }
   const lines = entry.known_messages
     .map((message) => `<div class="inspect-known-message">${message}</div>`)
-    .join("");
+    .join("") + remote;
   return `<div class="inspect-known-messages">${lines}</div>`;
 }
 

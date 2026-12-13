@@ -523,6 +523,12 @@ def main():
 
             # Read CAN
             msg = bus.recv(timeout=0.05)
+            if msg is not None and msg.is_remote_frame:
+                # A remote frame asks for a frame and carries no data: shown
+                # in dump mode, never stored as the identifier's data.
+                if dump_mode:
+                    print(f"0x{msg.arbitration_id:08X}  remote frame (request)")
+                msg = None
             if msg and match_inverted_filters(msg, inverted_filters):
                 update_can_entry(msg)
                 if dump_mode:

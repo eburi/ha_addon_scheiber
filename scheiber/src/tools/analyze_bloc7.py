@@ -78,6 +78,9 @@ def can_listener(interface):
             for msg in bus:
                 if not running:
                     break
+                # A remote frame asks for a frame and carries no data: never decode it.
+                if msg.is_remote_frame:
+                    continue
                 history = can_message_history[msg.arbitration_id]
                 history["timestamps"].append(msg.timestamp)
                 history["data"].append(msg.data)

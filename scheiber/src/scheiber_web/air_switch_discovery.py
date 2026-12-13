@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional
 import can
 
 from scheiber.button_discovery import classify_air_switch_message
+from scheiber.frames import decode_echo_frame
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ class AirSwitchDiscoveryService:
     def _handle_message(self, msg: can.Message) -> None:
         observation = classify_air_switch_message(msg)
         if observation is None:
+            self._handle_echo(msg)
             return
 
         with self._lock:
@@ -127,6 +129,36 @@ class AirSwitchDiscoveryService:
             else:
                 index_entry["release_count"] += 1
             self._state["updated_at"] = now
+            self._save_state_locked()
+
+    def _handle_echo(self, msg: can.Message) -> None:
+        """
+        Record which module acted on a button, from its echo (0x0408).
+
+        A module echoes only when the press switched one of its outputs on,
+        so a button whose presses are not all echoed is still bound: the
+        other presses switched it off.
+        """
+        echo = decode_echo_frame(msg)
+        if (
+            echo is None
+            or echo["source"] != "air_switch"
+            or echo["module_key"] != "bloc9"
+            or not echo["route_slug"]
+        ):
+            return
+        with self._lock:
+            if not self._state.get("running", False):
+                return
+            entry = self._state.get("air_switches", {}).get(echo["identity_hex"])
+            if entry is None:
+                return
+            index_entry = entry.get("indexes", {}).get(str(echo["button"]))
+            if index_entry is None:
+                return
+            modules = index_entry.setdefault("echo_modules", {})
+            modules[echo["route_slug"]] = modules.get(echo["route_slug"], 0) + 1
+            self._state["updated_at"] = getattr(msg, "timestamp", None) or time.time()
             self._save_state_locked()
 
     def _load_state(self) -> Dict[str, Any]:

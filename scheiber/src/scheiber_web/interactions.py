@@ -46,6 +46,7 @@ from scheiber.button_discovery import (
     classify_button_source_message,
 )
 from scheiber.discovery import classify_bloc9_message
+from scheiber.frames import decode_echo_frame, decode_lamp_frame
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +89,22 @@ STEP_SEQUENCES: Dict[int, List[Dict[str, str]]] = {
     ],
 }
 
+#: How long after a press an echo (0x0408) still counts as its answer. The
+#: module acts on an AirSwitch's release, and on a wired press about 48 ms
+#: after it; in the captures every echo follows its press or release by
+#: less than 10 ms.
+ECHO_WINDOW_SECONDS = 1.0
+
+ECHO_RULE_NOTE = (
+    "A module echoes (0x0408) only when the press switched one of its outputs "
+    "on. A press without an echo switched an output off (or acted on none): "
+    "it is not evidence of an unbound button."
+)
+
 # The confirmed wireless Air Switch family (see
-# plan/button-interaction-hypothesis.md) plus its unconfirmed companion
-# messages (e.g. 0x0402xxxx/0x0408xxxx) all live under this prefix. Capturing
+# plan/button-interaction-hypothesis.md), the lamp (0x0402) and echo
+# (0x0408) frames the modules send in answer, and any other frame of the
+# button families all live under this prefix. Capturing
 # the whole family, not just the 5-byte button-status shape, keeps evidence
 # useful for investigating how multiple wireless receivers avoid duplicate
 # reports.
@@ -152,6 +166,8 @@ class InteractionDiscoveryService:
                         "instruction": step["instruction"],
                         "events": [],
                         "reactions": [],
+                        "lamps": [],
+                        "echoes": [],
                         "companion_frames": [],
                     }
                     for step in STEP_SEQUENCES[normalized_button_count]
@@ -303,12 +319,48 @@ class InteractionDiscoveryService:
                 )
                 return
 
+            lamp = decode_lamp_frame(msg)
+            if lamp is not None:
+                # The module that switched names the surface and button whose
+                # function went on or off, ~40 ms before the status frame.
+                session["last_message_at"] = timestamp
+                step.setdefault("lamps", []).append(
+                    {
+                        "timestamp": timestamp,
+                        "arbitration_id": lamp["arbitration_id"],
+                        "surface_id": lamp["surface_id"],
+                        "surface_label": lamp["surface_label"],
+                        "page": lamp["page"],
+                        "button": lamp["button"],
+                        "lit": lamp["lit"],
+                        "data_hex": lamp["data_hex"],
+                    }
+                )
+                return
+
+            echo = decode_echo_frame(msg)
+            if echo is not None:
+                # Names the module that acted, sent only when it switched on.
+                session["last_message_at"] = timestamp
+                step.setdefault("echoes", []).append(
+                    {
+                        "timestamp": timestamp,
+                        "arbitration_id": echo["arbitration_id"],
+                        "route_slug": echo["route_slug"],
+                        "surface_hex": echo["surface_hex"],
+                        "button": echo["button"],
+                        "source": echo["source"],
+                        "identity_hex": echo.get("identity_hex"),
+                        "data_hex": echo["data_hex"],
+                    }
+                )
+                return
+
             if (
                 msg.arbitration_id & AIR_SWITCH_FAMILY_MASK
             ) == AIR_SWITCH_FAMILY_PREFIX:
-                # Unconfirmed companion traffic (e.g. 0x0402xxxx/0x0408xxxx)
-                # that reliably accompanies button events but whose meaning
-                # isn't decoded yet; kept for offline pattern analysis.
+                # Other traffic of the button families that accompanies
+                # button events but is not decoded; kept for offline analysis.
                 session["last_message_at"] = timestamp
                 step["companion_frames"].append(
                     {
@@ -328,11 +380,51 @@ class InteractionDiscoveryService:
             "instruction": step["instruction"],
             "event_count": len(step["events"]),
             "reaction_count": len(step["reactions"]),
+            "lamp_count": len(step.get("lamps", [])),
+            "echo_count": len(step.get("echoes", [])),
             "companion_count": len(step["companion_frames"]),
             "recent_events": step["events"][-10:],
             "recent_reactions": step["reactions"][-10:],
+            "recent_lamps": step.get("lamps", [])[-10:],
+            "recent_echoes": step.get("echoes", [])[-10:],
+            "echo_summary": self._echo_summary(step),
             "confirmed_air_switch": confirmed,
             "suggested_config": self._suggested_config(session, step, confirmed),
+        }
+
+    def _echo_summary(self, step: Dict[str, Any]) -> Dict[str, Any]:
+        """Count presses and the echoes that answered them."""
+        press_times: List[float] = []
+        pressed_now: Dict[Any, bool] = {}
+        for event in step["events"]:
+            confirmed = event.get("confirmed_air_switch")
+            if confirmed is None:
+                continue
+            key = (confirmed["identity_hex"], confirmed["button_index"])
+            if confirmed["pressed"] and not pressed_now.get(key, False):
+                press_times.append(event["timestamp"])
+            pressed_now[key] = confirmed["pressed"]
+
+        echoes = step.get("echoes", [])
+        answered = 0
+        for index, pressed_at in enumerate(press_times):
+            until = (
+                press_times[index + 1]
+                if index + 1 < len(press_times)
+                else pressed_at + ECHO_WINDOW_SECONDS
+            )
+            until = min(until, pressed_at + ECHO_WINDOW_SECONDS)
+            if any(pressed_at <= echo["timestamp"] < until for echo in echoes):
+                answered += 1
+
+        return {
+            "presses": len(press_times),
+            "presses_switched_on": answered,
+            "presses_without_echo": len(press_times) - answered,
+            "echo_modules": sorted(
+                {echo["route_slug"] for echo in echoes if echo.get("route_slug")}
+            ),
+            "note": ECHO_RULE_NOTE,
         }
 
     def _step_confirmed_summary(self, step: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -407,6 +499,8 @@ class InteractionDiscoveryService:
                     "label": step["label"],
                     "events": step["events"],
                     "reactions": step["reactions"],
+                    "lamps": step.get("lamps", []),
+                    "echoes": step.get("echoes", []),
                     "companion_frames": step["companion_frames"],
                 }
                 for step in session["steps"]

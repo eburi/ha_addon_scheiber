@@ -120,6 +120,19 @@ Scheiber Bloc9 switch panels with up to 6 switches (S1-S6). Each switch appears 
 
 ⚠️ Protocol details are based on reverse-engineering and may be incomplete.
 
+Every Bloc9 also reports its supply voltage (`0x0204`, two bytes big-endian, 0.1 V) and a configuration signature (heartbeat bytes 1-4); both are published as diagnostic sensors without configuration. The whole bus as it is known is described in [`docs/protocol/scheiber-bus.md`](docs/protocol/scheiber-bus.md).
+
+### CAN/NMEA 2000 gateway
+
+```yaml
+devices:
+  - type: gateway
+    bus_id: 0          # DIP address, 0-15 (heartbeat 0x00002380 = address 0)
+    name: N2K gateway  # optional
+```
+
+Observed only: `binary_sensor.scheiber_gateway_<bus>_nmea2000_relay` is ON while the relay streams `0x0E60`-`0x0E66` arrive and OFF after 5 s without them while the heartbeat goes on. The add-on never sends to the gateway, and nothing in it can send the `0x096C` poll that stops the relay.
+
 ### Bloc7
 
 Bloc7 analog inputs can be configured as manual matcher-based sensors and grouped by the decoded Scheiber route byte. The low byte follows the shared form `0x80 | (bus_id << 3) | segment_id`; setup still stores each sensor's arbitration-ID matcher plus the byte/bit extraction rule used to decode the value.

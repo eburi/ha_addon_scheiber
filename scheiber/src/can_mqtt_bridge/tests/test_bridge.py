@@ -595,7 +595,7 @@ class TestMQTTAirSwitchButtons:
             if call[0][0] == "homeassistant/event/bow_salon_top_left/config"
         )
         discovery_config = json.loads(discovery_call[0][1])
-        assert discovery_config["event_types"] == ["press"]
+        assert discovery_config["event_types"] == ["press", "short_press", "long_press"]
         assert discovery_config["device_class"] == "button"
         assert discovery_config["unique_id"] == "scheiber_air_switch_52ab81_btn2"
 
@@ -1241,3 +1241,43 @@ class TestTopicPrefix:
         assert config["state_topic"] == "boat/scheiber/bloc9/7/s1/state"
         assert config["command_topic"] == "boat/scheiber/bloc9/7/s1/set"
         assert config["availability_topic"] == "boat/scheiber/bloc9/7/s1/availability"
+
+
+class TestMQTTDiagnostics:
+    """Diagnostics every module gives, and the gateway's relay status."""
+
+    @patch("can_mqtt_bridge.bridge.mqtt.Client")
+    @patch("can_mqtt_bridge.bridge.create_scheiber_system")
+    def test_bloc9_and_gateway_diagnostics_are_published(
+        self, mock_create_system, mock_mqtt_client
+    ):
+        from scheiber.bloc9 import Bloc9Device
+        from scheiber.gateway import GatewayDevice
+
+        devices = [
+            Bloc9Device(device_id=4, can_bus=Mock()),
+            GatewayDevice(device_id=0, can_bus=Mock()),
+        ]
+        mock_system = MagicMock()
+        mock_system.get_all_devices.return_value = devices
+        mock_create_system.return_value = mock_system
+        mock_client = MagicMock()
+        mock_mqtt_client.return_value = mock_client
+
+        bridge = MQTTBridge(can_interface="can0", mqtt_host="localhost")
+        bridge.start()
+
+        topics = {call.args[0] for call in mock_client.publish.call_args_list}
+        assert "homeassistant/sensor/scheiber_bloc9_4_supply_voltage/config" in topics
+        assert (
+            "homeassistant/sensor/scheiber_bloc9_4_configuration_signature/config"
+            in topics
+        )
+        assert (
+            "homeassistant/sensor/scheiber_gateway_0_configuration_signature/config"
+            in topics
+        )
+        assert (
+            "homeassistant/binary_sensor/scheiber_gateway_0_nmea2000_relay/config"
+            in topics
+        )

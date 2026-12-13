@@ -26,7 +26,15 @@ SENSOR_DEVICE_TYPES = {"bloc7", "source_selector"}
 AIR_SWITCH_DEVICE_TYPE = "air_switch"
 AIR_SWITCH_BUTTON_INDEX_MIN = 1
 AIR_SWITCH_BUTTON_INDEX_MAX = 8
-SUPPORTED_DEVICE_TYPES = {"bloc9", *SENSOR_DEVICE_TYPES, AIR_SWITCH_DEVICE_TYPE}
+GATEWAY_DEVICE_TYPE = "gateway"
+SUPPORTED_DEVICE_TYPES = {
+    "bloc9",
+    *SENSOR_DEVICE_TYPES,
+    AIR_SWITCH_DEVICE_TYPE,
+    GATEWAY_DEVICE_TYPE,
+}
+# Device types addressed by their DIP switch (0-15) in the identifier.
+DIP_ADDRESSED_DEVICE_TYPES = {"bloc9", GATEWAY_DEVICE_TYPE}
 OUTPUT_METADATA_KEYS = {"name"}
 BLOC7_SENSOR_TYPES = {
     "voltage",
@@ -609,14 +617,14 @@ def validate_editor_config(
                 )
                 continue
 
-            max_bus_id = 15 if device_type == "bloc9" else 255
+            max_bus_id = 15 if device_type in DIP_ADDRESSED_DEVICE_TYPES else 255
             if not 0 <= bus_id <= max_bus_id:
                 errors.append(
                     make_error(
                         "invalid_bus_id_range",
                         (
                             "bus_id must be between 0 and 15"
-                            if device_type == "bloc9"
+                            if device_type in DIP_ADDRESSED_DEVICE_TYPES
                             else "bus_id must be between 0 and 255"
                         ),
                         device_path + ["bus_id"],
@@ -1333,6 +1341,18 @@ def validate_editor_config(
                     normalized_buttons[str(button_index)] = normalized_button
 
             normalized_device["buttons"] = normalized_buttons
+        elif device_type == GATEWAY_DEVICE_TYPE:
+            # Observed only: the relay status and the configuration
+            # signature need nothing beyond the address.
+            for key in ("outputs", "sensors", "buttons", "generator", "shore"):
+                if key in device:
+                    errors.append(
+                        make_error(
+                            "unsupported_gateway_key",
+                            f"A gateway has no '{key}'",
+                            device_path + [key],
+                        )
+                    )
         else:  # pragma: no cover - guarded by SUPPORTED_DEVICE_TYPES validation
             continue
 
@@ -1567,6 +1587,18 @@ def runtime_to_editor_config(runtime_config: Dict[str, Any]) -> Dict[str, Any]:
             )
             continue
 
+        if device_type == GATEWAY_DEVICE_TYPE:
+            editor_devices.append(
+                {
+                    "type": device_type,
+                    "bus_id": device.get("bus_id"),
+                    "segment_id": device.get("segment_id", 0),
+                    "name": device.get("name", ""),
+                    "description": device.get("description", ""),
+                }
+            )
+            continue
+
         outputs = {
             output_name: empty_editor_output() for output_name in BLOC9_OUTPUT_KEYS
         }
@@ -1756,6 +1788,8 @@ def editor_to_runtime_config(editor_config: Dict[str, Any]) -> Dict[str, Any]:
                     runtime_button["entity_id"] = button["entity_id"]
                 buttons[str(index)] = runtime_button
             runtime_device["buttons"] = buttons
+        elif device["type"] == GATEWAY_DEVICE_TYPE:
+            pass
         else:
             outputs = {}
             lights = {}

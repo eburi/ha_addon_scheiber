@@ -284,7 +284,10 @@ class DimmableLight(Output):
         Args:
             msg: CAN message
         """
-        state, brightness = self.decode_and_track(msg)
+        decoded = self.decode_and_track(msg)
+        if decoded is None:
+            return
+        state, brightness = decoded
 
         self.logger.debug(
             f"Light '{self.name}' (S{self.switch_nr+1}) received matched message: "

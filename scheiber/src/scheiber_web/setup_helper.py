@@ -32,7 +32,9 @@ class SetupHelperService:
         role: str = "light",
     ) -> Dict[str, Any]:
         if not self.runtime_controller.has_live_runtime():
-            raise RuntimeError("The bridge must be running before setup helper can start")
+            raise RuntimeError(
+                "The bridge must be running before setup helper can start"
+            )
 
         cleaned_role = str(role or "light").strip().lower()
         if cleaned_role not in {"light", "switch", "pulse"}:
@@ -161,7 +163,9 @@ class SetupHelperService:
                 return
 
             if not (
-                active_run["capture_start_at"] <= timestamp <= active_run["capture_end_at"]
+                active_run["capture_start_at"]
+                <= timestamp
+                <= active_run["capture_end_at"]
             ):
                 return
 
@@ -206,8 +210,10 @@ class SetupHelperService:
         other_samples: Dict[str, str] = {}
 
         for entry in run["captured_messages"]:
-            if entry["kind"] == "state_update" and entry.get("outputs") and entry.get(
-                "route_slug"
+            if (
+                entry["kind"] == "state_update"
+                and entry.get("outputs")
+                and entry.get("route_slug")
             ):
                 for output_name, sample in entry["outputs"].items():
                     ref = self._output_ref_from_slug(entry["route_slug"], output_name)
@@ -255,7 +261,9 @@ class SetupHelperService:
                 if sample.get("state") is True
             }
             dimming_observed = len(brightness_values) > 1
-            pulse_observed = self._pulse_observed(baseline_sample, current_sample, series)
+            pulse_observed = self._pulse_observed(
+                baseline_sample, current_sample, series
+            )
             evidence = self._session["evidence"].setdefault(
                 ref,
                 {
@@ -344,12 +352,16 @@ class SetupHelperService:
         level = "high" if score >= 80 else "medium" if score >= 60 else "low"
         return {"level": level, "score": min(score, 100)}
 
-    def _session_confidence(self, changed_outputs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _session_confidence(
+        self, changed_outputs: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
         if not changed_outputs:
             return {
                 "level": "low",
                 "score": 20,
-                "reasons": ["No authoritative Bloc9 output change was observed during the run."],
+                "reasons": [
+                    "No authoritative Bloc9 output change was observed during the run."
+                ],
             }
 
         repeated = any(
@@ -368,7 +380,9 @@ class SetupHelperService:
         return {
             "level": "medium",
             "score": 70,
-            "reasons": ["At least one authoritative Bloc9 output changed during the run."],
+            "reasons": [
+                "At least one authoritative Bloc9 output changed during the run."
+            ],
         }
 
     def _recommendations(
@@ -388,7 +402,9 @@ class SetupHelperService:
             recommendations.append(
                 "Run the press-and-hold capture next to confirm whether the light is dimmable."
             )
-        if not any(output["confidence"]["level"] == "high" for output in changed_outputs):
+        if not any(
+            output["confidence"]["level"] == "high" for output in changed_outputs
+        ):
             recommendations.append(
                 "Repeat this capture once more to raise confidence before applying the mapping."
             )
@@ -411,7 +427,9 @@ class SetupHelperService:
         if phase == "holding":
             return "Press and hold the button now. Release when the next countdown finishes."
         if phase == "release":
-            return "Release the button now while the helper watches the follow-up traffic."
+            return (
+                "Release the button now while the helper watches the follow-up traffic."
+            )
         if phase == "capture":
             return "Press and release the button now."
         return "Analyzing captured traffic."

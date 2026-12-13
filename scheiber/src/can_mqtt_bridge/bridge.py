@@ -21,6 +21,7 @@ from scheiber import ScheiberSystem, create_scheiber_system
 
 from .air_switch_button import MQTTAirSwitchButton
 from .button import MQTTButton
+from .diagnostic_sensor import MQTTBinaryStatus, MQTTDiagnosticSensor
 from .generator import create_generator_entities
 from .light import MQTTLight
 from .load_sensor import MQTTLoadSensor
@@ -109,6 +110,8 @@ class MQTTBridge:
         # has no command topic and must not join the command dispatch path.
         self._stale_indicator: Optional[MQTTStaleIndicator] = None
         self._load_sensors: List[MQTTLoadSensor] = []
+        # Diagnostics and read-only statuses: republished on reconnect.
+        self._diagnostic_entities: List[Any] = []
 
     def start(self):
         """Start the bridge."""
@@ -124,6 +127,7 @@ class MQTTBridge:
             self._setup_sensor_device(device)
         self._setup_generator_devices(devices)
         self._setup_air_switch_buttons(devices)
+        self._setup_diagnostics(devices)
         self._setup_stale_indicator()
 
         # Subscribe to CAN statistics
@@ -370,6 +374,30 @@ class MQTTBridge:
                     entity.publish_initial_state()
                     self._mqtt_entities.append(entity)
 
+    def _setup_diagnostics(self, devices):
+        """Create diagnostic sensors and read-only statuses of every device."""
+        for device in devices:
+            for value in getattr(device, "get_diagnostic_sensors", lambda: [])():
+                entity = MQTTDiagnosticSensor(
+                    hardware_value=value,
+                    mqtt_client=self.mqtt_client,
+                    mqtt_topic_prefix=self.mqtt_topic_prefix,
+                )
+                entity.publish_discovery()
+                entity.publish_availability(True)
+                entity.publish_state()
+                self._diagnostic_entities.append(entity)
+            for status in getattr(device, "get_binary_sensors", lambda: [])():
+                entity = MQTTBinaryStatus(
+                    hardware_status=status,
+                    mqtt_client=self.mqtt_client,
+                    mqtt_topic_prefix=self.mqtt_topic_prefix,
+                )
+                entity.publish_discovery()
+                entity.publish_state()
+                self._diagnostic_entities.append(entity)
+                self.logger.info(f"Setting up MQTT status {status.entity_id}")
+
     def _setup_stale_indicator(self):
         """Create the system-wide stale-output diagnostic binary sensor."""
         self._stale_indicator = MQTTStaleIndicator(
@@ -418,6 +446,10 @@ class MQTTBridge:
             for load_sensor in self._load_sensors:
                 load_sensor.publish_availability(True)
                 load_sensor.publish_state()
+            for entity in self._diagnostic_entities:
+                if isinstance(entity, MQTTDiagnosticSensor):
+                    entity.publish_availability(True)
+                entity.publish_state()
         else:
             self.logger.error(f"Failed to connect to MQTT broker: {rc}")
 

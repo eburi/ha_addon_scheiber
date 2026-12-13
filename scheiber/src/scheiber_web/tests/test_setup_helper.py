@@ -1,5 +1,4 @@
 import can
-
 from scheiber_web.setup_helper import SetupHelperService
 
 

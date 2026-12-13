@@ -11,7 +11,10 @@ from typing import Any, Dict, List, Optional
 import can
 
 from .base_device import ScheiberCanDevice
+from .candump import is_remote_frame
+from .diagnostics import ConfigurationSignature, supply_voltage_value
 from .discovery import build_bloc9_address_byte
+from .frames import FAMILY_MEASUREMENT, decode_supply_voltage
 from .light import DimmableLight
 from .matchers import Matcher
 from .pulse import PulseOutput
@@ -205,6 +208,17 @@ class Bloc9Device(ScheiberCanDevice):
                 )
                 self.pulses.append(pulse)
 
+        # Diagnostics every Bloc9 reports without configuration
+        label = f"Bloc9 {self.route_slug}"
+        self.supply_voltage = supply_voltage_value("bloc9", self.route_slug, label)
+        self.configuration_signature = ConfigurationSignature(
+            "bloc9", self.route_slug, label, logger=self.logger
+        )
+        self.supply_voltage_id = (FAMILY_MEASUREMENT << 16) | 0x0600
+        self.supply_voltage_id |= build_bloc9_address_byte(
+            self.device_id, self.segment_id
+        )
+
         # Build matcher-to-outputs mapping for message dispatch
         self.get_matchers()
 
@@ -257,6 +271,9 @@ class Bloc9Device(ScheiberCanDevice):
         )
         matchers.append(Matcher(pattern=command_id, mask=0xFFFFFFFF))
 
+        # Add supply voltage matcher (0x0204, the module's own supply)
+        matchers.append(Matcher(pattern=self.supply_voltage_id, mask=0xFFFFFFFF))
+
         return matchers
 
     def process_message(self, msg: can.Message) -> None:
@@ -268,6 +285,10 @@ class Bloc9Device(ScheiberCanDevice):
         Args:
             msg: CAN message
         """
+        # A remote frame asks for a frame; it carries no data to decode.
+        if is_remote_frame(msg):
+            return
+
         # Check if this is heartbeat (low-priority status)
         heartbeat_pattern = 0x00000600 | build_bloc9_address_byte(
             self.device_id, self.segment_id
@@ -281,6 +302,12 @@ class Bloc9Device(ScheiberCanDevice):
             self.device_id, self.segment_id
         )
         if msg.arbitration_id == command_id:
+            return
+
+        if msg.arbitration_id == self.supply_voltage_id:
+            voltage = decode_supply_voltage(msg)
+            if voltage is not None:
+                self.supply_voltage.set_value(voltage)
             return
 
         # Direct dispatch: look up outputs by arbitration ID
@@ -344,6 +371,8 @@ class Bloc9Device(ScheiberCanDevice):
         This message is periodic and doesn't contain state changes.
         Use it to publish device info to MQTT.
         """
+        self.configuration_signature.process_heartbeat(msg)
+
         # The heartbeat is the only reliable periodic signal from a Bloc9: output
         # status frames are sent on change only, so a recovered output goes silent
         # rather than announcing itself. Use this ~1 Hz tick to expire stale reports.
@@ -432,6 +461,10 @@ class Bloc9Device(ScheiberCanDevice):
     def get_pulses(self) -> List[PulseOutput]:
         """Return list of all pulse outputs."""
         return self.pulses
+
+    def get_diagnostic_sensors(self) -> List:
+        """Return the supply voltage and the configuration signature."""
+        return [self.supply_voltage, self.configuration_signature]
 
     def restore_from_state(self, state: Dict[str, Any]) -> None:
         """

@@ -104,6 +104,11 @@ The module follows a layered architecture:
 - **Bloc9Device** - Implementation for Bloc9 controllers
 - **DimmableLight** - Light component with transitions and effects
 - **Switch** - Basic ON/OFF control component
+- **GatewayDevice** - The CAN/NMEA 2000 gateway, observed only (relay status)
+- **frames** - Every known frame family and module type, and the read-only
+  decoders (heartbeat, lamp, echo, supply voltage, display alarm, clock)
+- **candump** - Reader for `candump -L` lines, remote frames (`#R`) included
+- **diagnostics** - Supply voltage and configuration signature readings
 
 See `IMPLEMENTATION.md` for detailed architecture documentation.
 

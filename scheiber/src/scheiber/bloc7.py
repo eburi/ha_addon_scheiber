@@ -9,7 +9,9 @@ import logging
 from typing import Any, Dict, List
 
 from .base_device import ScheiberCanDevice
+from .diagnostics import ConfigurationSignature
 from .matchers import Matcher
+from .protocol import BLOC7_STATUS_PREFIX, build_address_byte
 
 logger = logging.getLogger(__name__)
 
@@ -238,18 +240,39 @@ class Bloc7Device(ScheiberCanDevice):
                 )
             )
 
+        # A bus_id beyond the DIP range names no heartbeat (sensors carry
+        # their own matchers), so such a device has no signature.
+        self.heartbeat_id = None
+        self.configuration_signature = None
+        if 0 <= device_id <= 15:
+            self.heartbeat_id = BLOC7_STATUS_PREFIX | build_address_byte(
+                device_id, segment_id
+            )
+            self.configuration_signature = ConfigurationSignature(
+                "bloc7", self.route_slug, f"Bloc7 {self.route_slug}", logger=self.logger
+            )
+
     def get_matchers(self) -> List[Matcher]:
-        """Return all matchers from configured sensors."""
-        return [sensor.matcher for sensor in self._sensors]
+        """Return all matchers from configured sensors and the heartbeat."""
+        matchers = [sensor.matcher for sensor in self._sensors]
+        if self.heartbeat_id is not None:
+            matchers.append(Matcher(pattern=self.heartbeat_id, mask=0xFFFFFFFF))
+        return matchers
 
     def get_sensors(self) -> List[SensorOutput]:
         """Return a list of all sensor objects associated with this device."""
         return self._sensors
 
+    def get_diagnostic_sensors(self) -> List:
+        """Return the configuration signature."""
+        return [self.configuration_signature] if self.configuration_signature else []
+
     def process_message(self, msg: Any):
         """
         Process an incoming CAN message by checking it against all configured sensors.
         """
+        if self.heartbeat_id is not None and msg.arbitration_id == self.heartbeat_id:
+            self.configuration_signature.process_heartbeat(msg)
         for sensor in self._sensors:
             sensor.process_message(msg)
 
